@@ -18,6 +18,8 @@ import { PortArtwork } from './PortArtwork';
 interface LobbyViewProps {
   gamePorts: GamePort[];
   chatCount: number;
+  disabledGameIds?: string[];
+  pauseAllBetting?: boolean;
   onNavigate: (view: AppView) => void;
   onOpenPort: (portId: string) => void;
   onOpenWalletModal: (tab: WalletTab) => void;
@@ -30,6 +32,8 @@ type LobbyTab = 'lobby' | 'originals' | 'slots' | 'live';
 export function LobbyView({
   gamePorts,
   chatCount,
+  disabledGameIds = [],
+  pauseAllBetting = false,
   onNavigate,
   onOpenPort,
   onOpenWalletModal,
@@ -45,7 +49,7 @@ export function LobbyView({
     return p.category === 'live';
   });
 
-  const crashPort = gamePorts.find((p) => p.id === 'port-crash') || gamePorts[0];
+  const featuredPort = gamePorts.find((p) => p.id === 'port-mines') || gamePorts[0];
 
   return (
     <div className="space-y-5">
@@ -55,7 +59,7 @@ export function LobbyView({
           <button
             type="button"
             onClick={() => onOpenPort('port-wheel')}
-            aria-label="Wheel port"
+            aria-label="Play Wheel"
             className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#252830] hover:bg-[#30343e] transition-colors shrink-0"
           >
             <Disc className="h-5 w-5 text-amber-400" />
@@ -71,8 +75,8 @@ export function LobbyView({
           </button>
           <button
             type="button"
-            onClick={() => onOpenPort('port-crash')}
-            aria-label="Crash port"
+            onClick={() => onOpenPort('port-limbo')}
+            aria-label="Play Limbo"
             className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#252830] hover:bg-[#30343e] transition-colors shrink-0"
           >
             <Rocket className="h-5 w-5 text-emerald-400" />
@@ -151,11 +155,11 @@ export function LobbyView({
       </div>
 
       {/* Featured In-House Banner — Screenshot 5 */}
-      {crashPort && (
+      {featuredPort && (
         <section className="space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <h1 className="font-display text-sm sm:text-base font-extrabold italic uppercase tracking-wide text-white">
-              <span className="text-rose-500">NV</span> Open Game Ports
+              <span className="text-rose-500">NV</span> Originals ({gamePorts.length})
             </h1>
             <button
               type="button"
@@ -175,18 +179,18 @@ export function LobbyView({
           >
             <div className="relative z-10 space-y-2 max-w-md">
               <h2 className="font-display text-2xl sm:text-4xl font-extrabold italic tracking-tight text-white">
-                {crashPort.name.toUpperCase()}
+                {featuredPort.name.toUpperCase()}
               </h2>
               <p className="text-xs sm:text-sm text-white/85">
-                Open integration slot wired to your demo wallet, NGSwap credits, and local HMAC-SHA256 fairness engine.
+                Play 17 provably fair local originals wired to pluggable Fairness, Wallet, and Database adapter hooks.
               </p>
               <div className="pt-2 flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
-                  onClick={() => onOpenPort(crashPort.id)}
+                  onClick={() => onOpenPort(featuredPort.id)}
                   className="rounded-full bg-[#f59e0b] px-6 py-2.5 text-xs sm:text-sm font-extrabold text-[#141519] hover:bg-[#fbbf24] transition-colors whitespace-nowrap"
                 >
-                  Open Port
+                  Play Now
                 </button>
                 <button
                   type="button"
@@ -225,23 +229,32 @@ export function LobbyView({
           </div>
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-4">
-            {visiblePorts.map((port) => (
-              <div key={port.id} className="flex flex-col min-w-0">
-                <button
-                  type="button"
-                  onClick={() => onOpenPort(port.id)}
-                  className="group overflow-hidden rounded-2xl border border-white/5 text-left focus-visible:outline-2"
-                >
-                  <PortArtwork port={port} className="aspect-square w-full" />
-                </button>
-                <div className="mt-2 flex items-center justify-between gap-2 px-1">
+            {visiblePorts.map((port) => {
+              const isPaused = pauseAllBetting || disabledGameIds.includes(port.id);
+              return (
+                <div key={port.id} className="flex flex-col min-w-0">
                   <button
                     type="button"
                     onClick={() => onOpenPort(port.id)}
-                    className="text-xs font-medium text-ink-secondary hover:text-white truncate text-left"
+                    className={`relative group overflow-hidden rounded-2xl border border-white/5 text-left focus-visible:outline-2 ${isPaused ? 'opacity-65' : ''}`}
                   >
-                    {port.name}
+                    <PortArtwork port={port} className="aspect-square w-full" />
+                    {isPaused && (
+                      <div className="absolute inset-0 bg-black/55 backdrop-blur-[1px] flex items-center justify-center">
+                        <span className="rounded-md bg-rose-500/90 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-white shadow-lg">
+                          Paused
+                        </span>
+                      </div>
+                    )}
                   </button>
+                  <div className="mt-2 flex items-center justify-between gap-2 px-1">
+                    <button
+                      type="button"
+                      onClick={() => onOpenPort(port.id)}
+                      className="text-xs font-medium text-ink-secondary hover:text-white truncate text-left"
+                    >
+                      {port.name}
+                    </button>
                   <button
                     type="button"
                     onClick={() => onNavigate('fairness')}
@@ -252,7 +265,8 @@ export function LobbyView({
                   </button>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>

@@ -43,7 +43,7 @@ test('validatePortBridgeMessage validates protocol envelope strictly', () => {
 test('validateNewPortInput catches duplicates and invalid fields', () => {
   const existing = createDefaultGamePorts();
   const dup = validateNewPortInput(
-    { name: 'Crash Clone', id: 'crash', category: 'originals', adapter: 'iframe-postmessage', mountUrl: '', defaultHouseEdge: 0.01 },
+    { name: 'Dice Clone', id: 'dice', category: 'originals', adapter: 'sdk-hook', mountUrl: '', defaultHouseEdge: 0.01 },
     existing,
   );
   assert.equal(dup.valid, false);

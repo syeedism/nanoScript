@@ -8,7 +8,6 @@ import {
   Rocket,
   Mountain,
   Disc,
-  Sword,
   Spade,
   ChevronDown,
   ChevronUp,
@@ -20,6 +19,15 @@ import {
   Code2,
   X,
   Flame,
+  Coins,
+  TrendingUp,
+  Layers,
+  Footprints,
+  GitBranch,
+  Wind,
+  Hash,
+  Crown,
+  Shield,
 } from 'lucide-react';
 import type { AppView, GamePort } from '../types/platform';
 
@@ -27,30 +35,37 @@ interface SidebarProps {
   activeView: AppView;
   mobileOpen: boolean;
   gamePorts: GamePort[];
+  isAdminSession?: boolean;
   onNavigate: (view: AppView) => void;
   onOpenPort: (portId: string) => void;
   onCloseMobile: () => void;
 }
 
 const TILE_ICONS: Array<{ match: string; label: string; icon: typeof Flame }> = [
-  { match: 'port-crash', label: 'Crash', icon: Rocket },
-  { match: 'port-classic-dice', label: 'Classic Dice', icon: Dices },
-  { match: 'port-mines', label: 'Mines', icon: Bomb },
-  { match: 'port-ultimate-dice', label: 'Ult. Dice', icon: Dices },
-  { match: 'port-beauties', label: 'Beauties', icon: Sparkles },
+  { match: 'port-dice', label: 'Dice', icon: Dices },
   { match: 'port-plinko', label: 'Plinko', icon: CircleDot },
-  { match: 'port-cave', label: 'Cave', icon: Mountain },
-  { match: 'port-wheel', label: 'Wheel', icon: Disc },
-  { match: 'port-sword', label: 'Sword', icon: Sword },
+  { match: 'port-mines', label: 'Mines', icon: Bomb },
+  { match: 'port-limbo', label: 'Limbo', icon: TrendingUp },
+  { match: 'port-keno', label: 'Keno', icon: Hash },
+  { match: 'port-blackjack', label: 'Blackjack', icon: Spade },
   { match: 'port-roulette', label: 'Roulette', icon: Disc },
-  { match: 'port-video-poker', label: 'Video Poker', icon: Spade },
-  { match: 'port-limbo', label: 'Limbo', icon: Flame },
+  { match: 'port-chicken', label: 'Chicken', icon: Footprints },
+  { match: 'port-flip', label: 'Flip', icon: Coins },
+  { match: 'port-wheel', label: 'Wheel', icon: Disc },
+  { match: 'port-pump', label: 'Pump', icon: Wind },
+  { match: 'port-hilo', label: 'Hilo', icon: Layers },
+  { match: 'port-lines', label: 'Lines', icon: GitBranch },
+  { match: 'port-snakes', label: 'Snakes', icon: Sparkles },
+  { match: 'port-slide', label: 'Slide', icon: Rocket },
+  { match: 'port-marble-race', label: 'Marbles', icon: CircleDot },
+  { match: 'port-blocks', label: 'Blocks', icon: Mountain },
 ];
 
 export function Sidebar({
   activeView,
   mobileOpen,
   gamePorts,
+  isAdminSession = false,
   onNavigate,
   onOpenPort,
   onCloseMobile,
@@ -272,6 +287,41 @@ export function Sidebar({
               >
                 <Code2 className="h-4 w-4 text-violet-400 shrink-0" />
                 <span>Integration SDK</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onNavigate('profile');
+                  if (isDrawer) onCloseMobile();
+                }}
+                className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
+                  activeView === 'profile' ? 'bg-[#262a32] text-white' : 'hover:bg-[#262a32] hover:text-white'
+                }`}
+              >
+                <Crown className="h-4 w-4 text-amber-300 shrink-0" />
+                <span>Profile &amp; VIP</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onNavigate('admin');
+                  if (isDrawer) onCloseMobile();
+                }}
+                className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
+                  activeView === 'admin'
+                    ? 'bg-amber-500/15 text-amber-200 border border-amber-400/25'
+                    : isAdminSession
+                      ? 'text-amber-200/90 hover:bg-amber-500/10'
+                      : 'hover:bg-[#262a32] hover:text-white'
+                }`}
+              >
+                <span className="flex items-center gap-3 min-w-0">
+                  <Shield className={`h-4 w-4 shrink-0 ${isAdminSession ? 'text-amber-300' : 'text-ink-muted'}`} />
+                  <span className="truncate">Admin Console</span>
+                </span>
+                {isAdminSession && (
+                  <span className="h-2 w-2 rounded-full bg-amber-400 shrink-0" aria-hidden="true" />
+                )}
               </button>
             </div>
           </>

@@ -4,6 +4,7 @@
  */
 
 import { useState } from 'react';
+import { AlertTriangle, Megaphone } from 'lucide-react';
 import type { AppView, GamePort } from './types/platform';
 import { usePlatformStore } from './hooks/usePlatformStore';
 import { Sidebar } from './components/Sidebar';
@@ -16,6 +17,8 @@ import { SwapView } from './components/SwapView';
 import { FairnessView } from './components/FairnessView';
 import { LedgerView } from './components/LedgerView';
 import { SdkDocsView } from './components/SdkDocsView';
+import { ProfileView } from './components/ProfileView';
+import { AdminConsoleView } from './components/AdminConsoleView';
 import { WalletModal, type WalletTab } from './components/WalletModal';
 import { CurrencyPickerOverlay } from './components/CurrencyPickerOverlay';
 import { ProfileMenuOverlay } from './components/ProfileMenuOverlay';
@@ -92,12 +95,21 @@ export default function App() {
     setPendingDeletePortId(null);
   };
 
+  const { adminSettings } = state;
+  const announcementStyle =
+    adminSettings.announcement.tone === 'warning'
+      ? 'border-amber-400/35 bg-amber-500/12 text-amber-100'
+      : adminSettings.announcement.tone === 'promo'
+        ? 'border-emerald-400/35 bg-emerald-500/12 text-emerald-100'
+        : 'border-sky-400/35 bg-sky-500/12 text-sky-100';
+
   return (
     <div className="flex min-h-screen w-full overflow-x-clip bg-canvas text-ink-primary">
       <Sidebar
         activeView={activeView}
         mobileOpen={mobileMenuOpen}
         gamePorts={state.gamePorts}
+        isAdminSession={store.isAdminSession}
         onNavigate={(view) => {
           setActiveView(view);
           if (view !== 'port-workspace') setSelectedPortId(null);
@@ -112,6 +124,7 @@ export default function App() {
           displayInUsd={state.displayInUsd}
           walletBalances={state.walletBalances}
           user={state.userProfile}
+          isAdminSession={store.isAdminSession}
           onGoHome={() => {
             closeAllOverlays();
             setActiveView('lobby');
@@ -135,11 +148,37 @@ export default function App() {
           }}
         />
 
+        {(adminSettings.flags.maintenanceMode ||
+          (adminSettings.announcement.enabled && adminSettings.announcement.text.trim())) && (
+          <div className="w-full max-w-[1320px] mx-auto px-3.5 pt-3 sm:px-6 space-y-2">
+            {adminSettings.flags.maintenanceMode && (
+              <div
+                role="status"
+                className="flex items-center gap-2.5 rounded-xl border border-amber-400/40 bg-amber-500/15 px-4 py-2.5 text-xs sm:text-sm font-medium text-amber-100"
+              >
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-300" />
+                <span>Maintenance Mode is active — some actions may be temporarily paused by the administrator.</span>
+              </div>
+            )}
+            {adminSettings.announcement.enabled && adminSettings.announcement.text.trim() && (
+              <div
+                role="status"
+                className={`flex items-center gap-2.5 rounded-xl border px-4 py-2.5 text-xs sm:text-sm font-medium ${announcementStyle}`}
+              >
+                <Megaphone className="h-4 w-4 shrink-0" />
+                <span>{adminSettings.announcement.text}</span>
+              </div>
+            )}
+          </div>
+        )}
+
         <main className="flex-1 w-full max-w-[1320px] mx-auto px-3.5 py-4 sm:px-6 sm:py-6">
           {activeView === 'lobby' && (
             <LobbyView
               gamePorts={state.gamePorts}
               chatCount={state.chatMessages.length}
+              disabledGameIds={adminSettings.disabledGameIds}
+              pauseAllBetting={adminSettings.flags.pauseAllBetting}
               onNavigate={setActiveView}
               onOpenPort={openPortWorkspace}
               onOpenWalletModal={openWalletModal}
@@ -162,12 +201,23 @@ export default function App() {
 
           {activeView === 'port-workspace' && selectedPort && (
             <PortWorkspaceView
+              key={selectedPort.id}
               port={selectedPort}
+              engine={store.buildGameEngine(() => setActiveView('fairness'))}
               activeCurrency={state.activeCurrency}
               walletBalances={state.walletBalances}
               activeSeedPair={state.activeSeedPair}
               bridgeLogs={store.bridgeLogs}
-              onBack={() => setActiveView('ports')}
+              isPaused={
+                adminSettings.flags.pauseAllBetting ||
+                adminSettings.disabledGameIds.includes(selectedPort.id)
+              }
+              pauseReason={
+                adminSettings.flags.pauseAllBetting
+                  ? 'All game betting is temporarily paused by the administrator.'
+                  : `${selectedPort.name} is temporarily paused by the administrator.`
+              }
+              onBack={() => setActiveView('lobby')}
               onEditPort={openEditPortModal}
               onDeletePort={(portId) => setPendingDeletePortId(portId)}
               onSendBridgeMessage={store.handleBridgeMessage}
@@ -217,6 +267,50 @@ export default function App() {
               onOpenPort={openPortWorkspace}
             />
           )}
+
+          {activeView === 'profile' && (
+            <ProfileView
+              user={state.userProfile}
+              isAdminSession={store.isAdminSession}
+              walletBalances={state.walletBalances}
+              vaultBalances={state.vaultBalances}
+              rollHistory={state.rollHistory}
+              ledger={state.ledger}
+              gamePorts={state.gamePorts}
+              vipRewardsEnabled={adminSettings.flags.enableVipRewards}
+              onUpdateProfile={store.updateUserProfile}
+              onClaimLevelBonus={store.claimVipLevelBonus}
+              onClaimRakeback={store.claimVipRakeback}
+              onToggleTwoFactor={store.toggleTwoFactor}
+              onNavigate={setActiveView}
+              onOpenLogin={() => setLoginModalOpen(true)}
+            />
+          )}
+
+          {activeView === 'admin' && (
+            <AdminConsoleView
+              isAdminSession={store.isAdminSession}
+              adminSettings={adminSettings}
+              managedUsers={state.managedUsers}
+              gamePorts={state.gamePorts}
+              ledger={state.ledger}
+              rollHistory={state.rollHistory}
+              chatMessages={state.chatMessages}
+              auditLog={state.adminAuditLog}
+              onOpenLogin={() => setLoginModalOpen(true)}
+              onUpdateFlag={store.updateAdminFlag}
+              onUpdateAnnouncement={store.updateAnnouncement}
+              onUpdateEconomy={store.updateEconomySettings}
+              onToggleGame={store.toggleGameEnabled}
+              onUpdateGameEdge={store.updateGameHouseEdge}
+              onResetSettings={store.resetAdminSettings}
+              onUpdateUser={store.updateManagedUser}
+              onAdjustBalance={store.adjustManagedUserBalance}
+              onCreateUser={store.createManagedUser}
+              onDeleteUser={store.deleteManagedUser}
+              onDeleteChat={store.deleteChatMessage}
+            />
+          )}
         </main>
 
         <footer className="border-t border-white/5 px-4 py-4 sm:px-6 text-[11px] text-ink-muted">
@@ -259,6 +353,7 @@ export default function App() {
       <ProfileMenuOverlay
         open={profileMenuOpen}
         user={state.userProfile}
+        isAdminSession={store.isAdminSession}
         onClose={() => setProfileMenuOpen(false)}
         onNavigate={setActiveView}
         onOpenWallet={openWalletModal}
@@ -268,6 +363,7 @@ export default function App() {
 
       <LoginModal
         open={loginModalOpen}
+        allowRegistrations={adminSettings.flags.allowRegistrations}
         onClose={() => setLoginModalOpen(false)}
         onSignIn={store.signInLocal}
       />

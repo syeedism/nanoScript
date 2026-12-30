@@ -120,6 +120,16 @@ export type PortArtworkKey =
   | 'limbo'
   | 'hashdice'
   | 'keno'
+  | 'blackjack'
+  | 'chicken'
+  | 'lines'
+  | 'snakes'
+  | 'slide'
+  | 'flip'
+  | 'marble-race'
+  | 'pump'
+  | 'hilo'
+  | 'blocks'
   | 'custom';
 
 export interface GamePort {
@@ -152,14 +162,85 @@ export interface PortBridgeEventLog {
   payload?: string;
 }
 
+export type UserRole = 'user' | 'moderator' | 'admin';
+export type UserStatus = 'active' | 'suspended' | 'banned';
+
 export interface UserProfile {
+  id: string;
   signedIn: boolean;
   username: string;
   email: string;
+  role: UserRole;
+  status: UserStatus;
+  bio: string;
+  avatarAccent: string;
+  hideStats: boolean;
   vipLevel: number;
   vipXp: number;
   vipNextXp: number;
   twoFactorEnabled: boolean;
+  totalWageredUsd: number;
+  totalRounds: number;
+  totalWins: number;
+  claimedVipTiers: number[];
+  claimedRakebackUsd: number;
+  joinedAt: string;
+  lastActiveAt: string;
+}
+
+export interface ManagedUserRecord {
+  id: string;
+  username: string;
+  email: string;
+  role: UserRole;
+  status: UserStatus;
+  vipLevel: number;
+  vipXp: number;
+  twoFactorEnabled: boolean;
+  balanceUsdt: number;
+  totalWageredUsd: number;
+  totalRounds: number;
+  totalWins: number;
+  joinedAt: string;
+  lastActiveAt: string;
+  banReason?: string;
+}
+
+export interface AdminFeatureFlags {
+  maintenanceMode: boolean;
+  allowRegistrations: boolean;
+  enableChat: boolean;
+  enableSwap: boolean;
+  enableVault: boolean;
+  enableDeposits: boolean;
+  enableWithdrawals: boolean;
+  enableVipRewards: boolean;
+  pauseAllBetting: boolean;
+}
+
+export interface AdminAnnouncement {
+  enabled: boolean;
+  text: string;
+  tone: 'info' | 'warning' | 'promo';
+}
+
+export interface AdminSiteSettings {
+  flags: AdminFeatureFlags;
+  announcement: AdminAnnouncement;
+  swapFeePct: number;
+  vaultAprPct: number;
+  xpMultiplier: number;
+  maxBetUsd: number;
+  disabledGameIds: string[];
+}
+
+export interface AdminAuditEntry {
+  id: string;
+  timestamp: string;
+  actorEmail: string;
+  action: string;
+  target: string;
+  detail: string;
 }
 
 export interface ChatMessage {
@@ -180,7 +261,9 @@ export type AppView =
   | 'swap'
   | 'fairness'
   | 'ledger'
-  | 'sdk';
+  | 'sdk'
+  | 'profile'
+  | 'admin';
 
 export interface PlatformSnapshot {
   version: number;
@@ -196,4 +279,7 @@ export interface PlatformSnapshot {
   gamePorts: GamePort[];
   userProfile: UserProfile;
   chatMessages: ChatMessage[];
+  adminSettings: AdminSiteSettings;
+  managedUsers: ManagedUserRecord[];
+  adminAuditLog: AdminAuditEntry[];
 }

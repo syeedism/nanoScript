@@ -69,8 +69,48 @@ const CARD_THEMES: Record<PortArtworkKey, CardTheme> = {
     titleLines: ['HASH', 'DICE'],
   },
   keno: {
-    bg: 'linear-gradient(155deg, #7c3aed 0%, #db2777 60%, #4c0519 100%)',
+    bg: 'linear-gradient(155deg, #10b981 0%, #059669 52%, #064e3b 100%)',
     titleLines: ['KENO'],
+  },
+  blackjack: {
+    bg: 'linear-gradient(155deg, #0f766e 0%, #1e3a5f 55%, #0f172a 100%)',
+    titleLines: ['BLACK', 'JACK'],
+  },
+  chicken: {
+    bg: 'linear-gradient(155deg, #16a34a 0%, #0f766e 50%, #1e293b 100%)',
+    titleLines: ['CHICKEN', 'CROSS'],
+  },
+  lines: {
+    bg: 'linear-gradient(155deg, #ef4444 0%, #9333ea 52%, #1e1b4b 100%)',
+    titleLines: ['LINES'],
+  },
+  snakes: {
+    bg: 'linear-gradient(155deg, #059669 0%, #166534 55%, #052e16 100%)',
+    titleLines: ['SNAKES'],
+  },
+  slide: {
+    bg: 'linear-gradient(155deg, #334155 0%, #dc2626 55%, #450a0a 100%)',
+    titleLines: ['SLIDE'],
+  },
+  flip: {
+    bg: 'linear-gradient(155deg, #f59e0b 0%, #b45309 55%, #1c1917 100%)',
+    titleLines: ['FLIP'],
+  },
+  'marble-race': {
+    bg: 'linear-gradient(155deg, #2563eb 0%, #7c3aed 55%, #0f172a 100%)',
+    titleLines: ['MARBLE', 'RACE'],
+  },
+  pump: {
+    bg: 'linear-gradient(155deg, #22c55e 0%, #15803d 55%, #052e16 100%)',
+    titleLines: ['PUMP'],
+  },
+  hilo: {
+    bg: 'linear-gradient(155deg, #2563eb 0%, #ca8a04 60%, #1e1b4b 100%)',
+    titleLines: ['HILO'],
+  },
+  blocks: {
+    bg: 'linear-gradient(155deg, #6366f1 0%, #0ea5e9 55%, #0f172a 100%)',
+    titleLines: ['BLOCKS'],
   },
   custom: {
     bg: 'linear-gradient(155deg, #334155 0%, #1e293b 55%, #0f172a 100%)',
@@ -332,7 +372,131 @@ export function PortArtwork({ port, className = '' }: PortArtworkProps) {
           </g>
         )}
 
-        {(key === 'hashdice' || key === 'keno' || key === 'custom') && (
+        {key === 'keno' && (
+          <g>
+            {[0, 1, 2].map((r) =>
+              [0, 1, 2, 3].map((c) => {
+                const hit = (r === 0 && c === 1) || (r === 1 && c === 2) || (r === 2 && c === 0);
+                return (
+                  <rect
+                    key={`${r}-${c}`}
+                    x={44 + c * 34}
+                    y={40 + r * 34}
+                    width="28"
+                    height="28"
+                    rx="7"
+                    fill={hit ? '#fde047' : 'rgba(255,255,255,0.2)'}
+                    stroke={hit ? '#fff' : 'rgba(255,255,255,0.25)'}
+                    strokeWidth="2"
+                  />
+                );
+              }),
+            )}
+          </g>
+        )}
+
+        {(key === 'blackjack' || key === 'hilo') && (
+          <g>
+            <g transform="translate(52 44) rotate(-14)">
+              <rect width="60" height="84" rx="9" fill="#f8fafc" />
+              <text x="14" y="25" fill="#9e1b32" fontSize="19" fontWeight="900" fontFamily="Outfit, sans-serif">{key === 'hilo' ? '2' : 'A'}</text>
+              <circle cx="30" cy="52" r="10" fill="#9e1b32" />
+            </g>
+            <g transform="translate(106 38) rotate(12)">
+              <rect width="60" height="84" rx="9" fill={key === 'hilo' ? '#2563eb' : '#111827'} stroke="#2fe382" strokeWidth="3" />
+              <polygon points="30,22 48,46 12,46" fill={key === 'hilo' ? '#fde047' : '#2fe382'} />
+            </g>
+          </g>
+        )}
+
+        {key === 'chicken' && (
+          <g>
+            <rect x="44" y="34" width="132" height="106" rx="16" fill="rgba(0,0,0,0.25)" />
+            <circle cx="110" cy="84" r="36" fill="#f8fafc" />
+            <polygon points="104,48 112,34 120,48" fill="#ef4444" />
+            <polygon points="142,80 156,86 142,92" fill="#f59e0b" />
+            <circle cx="122" cy="76" r="4" fill="#111827" />
+          </g>
+        )}
+
+        {key === 'lines' && (
+          <g>
+            <rect x="36" y="64" width="148" height="14" rx="7" fill="#ef4444" />
+            <rect x="112" y="64" width="72" height="14" rx="7" fill="#2fe382" />
+            <rect x="102" y="58" width="24" height="24" rx="4" fill="#2fe382" transform="rotate(45 114 70)" stroke="#fff" strokeWidth="2" />
+            <rect x="36" y="106" width="148" height="14" rx="7" fill="#ef4444" />
+            <rect x="136" y="106" width="48" height="14" rx="7" fill="#2fe382" />
+            <rect x="126" y="100" width="24" height="24" rx="4" fill="#2fe382" transform="rotate(45 138 112)" stroke="#fff" strokeWidth="2" />
+          </g>
+        )}
+
+        {key === 'snakes' && (
+          <g>
+            <rect x="52" y="42" width="116" height="96" rx="18" fill="rgba(0,0,0,0.22)" stroke="#2fe382" strokeWidth="4" />
+            <rect x="74" y="66" width="32" height="32" rx="7" fill="#f8fafc" />
+            <circle cx="90" cy="82" r="4" fill="#111827" />
+            <rect x="114" y="76" width="32" height="32" rx="7" fill="#f8fafc" />
+            <circle cx="124" cy="86" r="3" fill="#111827" />
+            <circle cx="136" cy="98" r="3" fill="#111827" />
+          </g>
+        )}
+
+        {key === 'slide' && (
+          <g>
+            <rect x="28" y="48" width="46" height="80" rx="8" fill="#1f2937" stroke="#475569" strokeWidth="2" />
+            <rect x="86" y="42" width="52" height="92" rx="10" fill="#7f1d1d" stroke="#f87171" strokeWidth="3" />
+            <rect x="150" y="48" width="46" height="80" rx="8" fill="#1f2937" stroke="#475569" strokeWidth="2" />
+            <line x1="112" y1="30" x2="112" y2="146" stroke="#fff" strokeWidth="3" />
+          </g>
+        )}
+
+        {key === 'flip' && (
+          <g>
+            <circle cx="110" cy="88" r="46" fill="#13171f" stroke="#f2c84b" strokeWidth="8" />
+            <polygon points="110,58 134,106 86,106" fill="#e5b842" stroke="#fef08a" strokeWidth="2.5" />
+          </g>
+        )}
+
+        {key === 'marble-race' && (
+          <g>
+            <line x1="28" y1="54" x2="192" y2="82" stroke="#cbd5e1" strokeWidth="6" strokeLinecap="round" opacity="0.55" />
+            <line x1="192" y1="108" x2="28" y2="136" stroke="#f97316" strokeWidth="6" strokeLinecap="round" opacity="0.7" />
+            <circle cx="72" cy="54" r="10" fill="#22c55e" stroke="#fff" strokeWidth="2" />
+            <circle cx="122" cy="64" r="10" fill="#38bdf8" stroke="#fff" strokeWidth="2" />
+            <circle cx="152" cy="108" r="10" fill="#facc15" stroke="#fff" strokeWidth="2" />
+            <circle cx="96" cy="116" r="10" fill="#f472b6" stroke="#fff" strokeWidth="2" />
+          </g>
+        )}
+
+        {key === 'pump' && (
+          <g>
+            <ellipse cx="116" cy="76" rx="34" ry="42" fill="#2fe382" stroke="#a7f3d0" strokeWidth="3" />
+            <polygon points="108,116 124,116 116,128" fill="#16a34a" />
+            <rect x="112" y="128" width="8" height="22" fill="#1e293b" />
+          </g>
+        )}
+
+        {key === 'blocks' && (
+          <g>
+            {[0, 1, 2].map((r) =>
+              [0, 1, 2, 3].map((c) => (
+                <rect
+                  key={`${r}-${c}`}
+                  x={44 + c * 34}
+                  y={36 + r * 28}
+                  width="28"
+                  height="22"
+                  rx="5"
+                  fill={(r + c) % 3 === 0 ? '#2fe382' : 'rgba(255,255,255,0.22)'}
+                />
+              )),
+            )}
+            <rect x="44" y="130" width="130" height="10" rx="5" fill="#ef4444" />
+            <rect x="110" y="130" width="64" height="10" rx="5" fill="#2fe382" />
+          </g>
+        )}
+
+        {(key === 'hashdice' || key === 'custom') && (
           <g>
             <circle cx="132" cy="84" r="56" fill="rgba(255,255,255,0.12)" />
             <circle cx="132" cy="84" r="34" fill="rgba(255,255,255,0.1)" stroke="rgba(255,255,255,0.35)" strokeWidth="2.5" />

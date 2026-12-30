@@ -1,4 +1,4 @@
-import { ChevronDown, Menu, Wallet, AlignRight } from 'lucide-react';
+import { ChevronDown, Menu, Wallet, AlignRight, Shield } from 'lucide-react';
 import type { CurrencyCode, UserProfile, WalletBalances } from '../types/platform';
 import { formatDimmedBalance, formatUsdValue, coinToUsd } from '../utils/wallet';
 import { CurrencyIcon } from './CurrencyIcon';
@@ -8,6 +8,7 @@ interface TopBarProps {
   displayInUsd: boolean;
   walletBalances: WalletBalances;
   user: UserProfile;
+  isAdminSession?: boolean;
   onGoHome: () => void;
   onOpenCurrencyPicker: () => void;
   onOpenWalletModal: () => void;
@@ -21,6 +22,7 @@ export function TopBar({
   displayInUsd,
   walletBalances,
   user,
+  isAdminSession = false,
   onGoHome,
   onOpenCurrencyPicker,
   onOpenWalletModal,
@@ -120,8 +122,13 @@ export function TopBar({
             aria-label="Open profile menu"
             className="flex items-center gap-1.5 rounded-full bg-[#2e3239] p-0.5 pr-2.5 hover:bg-[#383d46] transition-colors shrink-0"
           >
-            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-violet-500 to-indigo-700 text-[11px] font-bold text-white border border-white/20">
+            <span className={`relative flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br ${user.avatarAccent || 'from-violet-500 to-indigo-700'} text-[11px] font-bold text-white border border-white/20`}>
               {user.username.slice(0, 2).toUpperCase()}
+              {isAdminSession && (
+                <span className="absolute -bottom-0.5 -right-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-amber-400 text-[#141519] border border-[#23262b]">
+                  <Shield className="h-2 w-2" />
+                </span>
+              )}
             </span>
             <AlignRight className="h-4 w-4 text-ink-secondary hidden sm:block" />
           </button>

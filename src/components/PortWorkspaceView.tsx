@@ -10,6 +10,8 @@ import {
   ShieldCheck,
   ExternalLink,
   RefreshCw,
+  Plug,
+  AlertTriangle,
 } from 'lucide-react';
 import type {
   CurrencyCode,
@@ -28,13 +30,19 @@ import {
 } from '../sdk/gamePortBridge';
 import { formatCoinAmount } from '../utils/wallet';
 import { maskHash } from '../utils/fairness';
+import type { GameEngineContext } from '../sdk/pluginAdapters';
+import { GAME_BY_PORT_ID } from './games';
+import { GameShellEmbedContext } from './games/GameShell';
 
 interface PortWorkspaceViewProps {
   port: GamePort;
+  engine: GameEngineContext;
   activeCurrency: CurrencyCode;
   walletBalances: WalletBalances;
   activeSeedPair: SeedPair;
   bridgeLogs: PortBridgeEventLog[];
+  isPaused?: boolean;
+  pauseReason?: string;
   onBack: () => void;
   onEditPort: (port: GamePort) => void;
   onDeletePort: (portId: string) => void;
@@ -45,10 +53,13 @@ interface PortWorkspaceViewProps {
 
 export function PortWorkspaceView({
   port,
+  engine,
   activeCurrency,
   walletBalances,
   activeSeedPair,
   bridgeLogs,
+  isPaused = false,
+  pauseReason,
   onBack,
   onEditPort,
   onDeletePort,
@@ -56,6 +67,11 @@ export function PortWorkspaceView({
   onClearLogs,
   onOpenFairness,
 }: PortWorkspaceViewProps) {
+  const playable = GAME_BY_PORT_ID.get(port.id);
+  const [workspaceMode, setWorkspaceMode] = useState<'play' | 'bridge'>(
+    playable && !port.mountUrl ? 'play' : 'bridge',
+  );
+  const [showPlugins, setShowPlugins] = useState(false);
   const [copied, setCopied] = useState(false);
   const [iframeKey, setIframeKey] = useState(0);
   const [testWager, setTestWager] = useState('10');
@@ -67,6 +83,8 @@ export function PortWorkspaceView({
   const snippet = generateIntegrationSnippet(port);
   const portLogs = bridgeLogs.filter((l) => l.portId === port.id).slice(0, 14);
   const activeBalance = walletBalances[activeCurrency] || 0;
+  const showPlayable = Boolean(playable && workspaceMode === 'play' && !port.mountUrl);
+  const PlayableComponent = playable?.component;
 
   const handleCopySnippet = async () => {
     try {
@@ -162,8 +180,48 @@ export function PortWorkspaceView({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          {port.status === 'mounted' && (
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {showPlayable && (
+            <button
+              type="button"
+              onClick={() => setShowPlugins((s) => !s)}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                showPlugins
+                  ? 'border-[#2fe382]/60 bg-[#2fe382]/10 text-white'
+                  : 'border-border-subtle bg-surface text-ink-secondary hover:text-ink-primary hover:bg-surface-hover'
+              }`}
+            >
+              <Plug className="h-3.5 w-3.5 text-[#2fe382]" />
+              <span>Plugins</span>
+            </button>
+          )}
+          {playable && !port.mountUrl && (
+            <div className="inline-flex items-center rounded-lg border border-border-subtle bg-surface p-0.5">
+              <button
+                type="button"
+                onClick={() => setWorkspaceMode('play')}
+                className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  workspaceMode === 'play'
+                    ? 'bg-[#2fe382] text-[#0c1a12]'
+                    : 'text-ink-secondary hover:text-ink-primary'
+                }`}
+              >
+                Play
+              </button>
+              <button
+                type="button"
+                onClick={() => setWorkspaceMode('bridge')}
+                className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  workspaceMode === 'bridge'
+                    ? 'bg-surface-elevated text-ink-primary'
+                    : 'text-ink-secondary hover:text-ink-primary'
+                }`}
+              >
+                Port &amp; SDK
+              </button>
+            </div>
+          )}
+          {port.mountUrl && (
             <button
               type="button"
               onClick={() => setIframeKey((k) => k + 1)}
@@ -176,10 +234,10 @@ export function PortWorkspaceView({
           <button
             type="button"
             onClick={() => onEditPort(port)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-accent-ink hover:bg-accent-hover transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-3.5 py-2 text-xs font-semibold text-ink-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
           >
             <Settings2 className="h-3.5 w-3.5" />
-            {port.mountUrl ? 'Configure Port' : 'Mount Game URL'}
+            {port.mountUrl ? 'Configure Port' : 'Mount URL'}
           </button>
           {!port.isBuiltInSlot && (
             <button
@@ -194,7 +252,24 @@ export function PortWorkspaceView({
         </div>
       </div>
 
-      {/* Main Split: Host Viewport + Bridge Tester */}
+      {isPaused && (
+        <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 px-4 py-3 flex items-center gap-3 text-xs sm:text-sm text-amber-200">
+          <AlertTriangle className="h-4 w-4 text-amber-300 shrink-0" />
+          <span>
+            {pauseReason || `${port.name} is temporarily paused by the administrator.`}
+          </span>
+        </div>
+      )}
+
+      {/* Playable Game Mode */}
+      {showPlayable && PlayableComponent ? (
+        <GameShellEmbedContext.Provider
+          value={{ embedded: true, showPlugins, togglePlugins: () => setShowPlugins((s) => !s) }}
+        >
+          <PlayableComponent engine={engine} onBack={onBack} />
+        </GameShellEmbedContext.Provider>
+      ) : (
+      /* Main Split: Host Viewport + Bridge Tester */
       <div className="grid gap-6 xl:grid-cols-12 items-start">
         <div className="xl:col-span-8 space-y-6">
           {/* Open Viewport / Mounted Iframe */}
@@ -415,6 +490,7 @@ export function PortWorkspaceView({
           </section>
         </aside>
       </div>
+      )}
     </div>
   );
 }
