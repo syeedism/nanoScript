@@ -1,0 +1,6 @@
+{
+  "name": "NanoVault",
+  "description": "Multi-currency demo wallet, instant crypto swap, local provably fair verification engine, and open game port integration hub.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

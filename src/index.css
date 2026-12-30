@@ -1,0 +1,134 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Outfit", system-ui, -apple-system, sans-serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-canvas: #1c1e22;
+  --color-header: #24262b;
+  --color-surface: #22242a;
+  --color-surface-elevated: #2a2d34;
+  --color-surface-sunken: #17191d;
+  --color-surface-hover: #32363f;
+  --color-border-subtle: #31353e;
+  --color-border-strong: #414652;
+
+  --color-accent: #56b915;
+  --color-accent-hover: #62cd1c;
+  --color-accent-muted: rgba(86, 185, 21, 0.14);
+  --color-accent-ink: #ffffff;
+
+  --color-ng-purple: #7d36ee;
+  --color-ng-purple-dark: #6322cf;
+
+  --color-ink-primary: #f3f5f8;
+  --color-ink-secondary: #9aa1ad;
+  --color-ink-muted: #6c7380;
+}
+
+@layer base {
+  html {
+    background-color: var(--color-canvas);
+    color: var(--color-ink-primary);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: var(--color-canvas);
+    color: var(--color-ink-primary);
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+  }
+
+  button, a, input, select, textarea {
+    outline-color: var(--color-accent);
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+  input[type="number"] {
+    -moz-appearance: textfield;
+  }
+}
+
+/* Signature split-sheen purple button from reference screenshots */
+.btn-ng-purple {
+  background: linear-gradient(90deg, #8f47ff 0%, #8338f5 50%, #6d26df 50.5%, #6520d4 100%);
+  color: #ffffff;
+  transition: filter 160ms ease, transform 120ms ease;
+}
+.btn-ng-purple:hover {
+  filter: brightness(1.08);
+}
+.btn-ng-purple:active {
+  transform: scale(0.98);
+}
+
+/* Signature green wallet/swap CTA */
+.btn-ng-green {
+  background: linear-gradient(180deg, #5ec916 0%, #449f10 100%);
+  color: #ffffff;
+  transition: filter 160ms ease, transform 120ms ease;
+}
+.btn-ng-green:hover {
+  filter: brightness(1.07);
+}
+.btn-ng-green:active {
+  transform: scale(0.98);
+}
+
+/* Segmented active green pill gradient from Wallet screenshots */
+.tab-ng-green-active {
+  background: linear-gradient(90deg, #4db814 0%, #2b4a26 68%, #263128 100%);
+  color: #ffffff;
+}
+
+/* Bright green bottom-bar active tile */
+.nav-ng-green-tile {
+  background: linear-gradient(180deg, #6ee01f 0%, #49b310 100%);
+  color: #ffffff;
+  box-shadow: 0 4px 16px rgba(91, 201, 21, 0.28);
+}
+
+/* Subtle scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #31353e;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #464c59;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
