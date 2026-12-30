@@ -3,6 +3,7 @@ import { Shuffle } from 'lucide-react';
 import type { GameEngineContext } from '../../sdk/pluginAdapters';
 import { computeMinesMultiplier, pickMinesFromFloats } from '../../utils/gameMath';
 import { GameShell, PrimaryBetButton, ProfitReadout } from './GameShell';
+import { useAutoBet, type AutoRoundOutcome } from './AutoBetPanel';
 
 interface MinesGameProps {
   engine: GameEngineContext;
@@ -37,6 +38,7 @@ function BombSvg({ exploded = false }: { exploded?: boolean }) {
 export function MinesGame({ engine, onBack }: MinesGameProps) {
   const [betAmount, setBetAmount] = useState(10);
   const [mineCount, setMineCount] = useState(3);
+  const [autoPicks, setAutoPicks] = useState(3);
   const [active, setActive] = useState(false);
   const [mines, setMines] = useState<number[]>([]);
   const [revealed, setRevealed] = useState<number[]>([]);
@@ -113,6 +115,69 @@ export function MinesGame({ engine, onBack }: MinesGameProps) {
     void revealTile(closed[Math.floor(Math.random() * closed.length)]);
   };
 
+  const runAutoRound = async (isTurbo: boolean): Promise<AutoRoundOutcome> => {
+    setError('');
+    if (betAmount <= 0 || betAmount > engine.balance) {
+      setError('Invalid bet amount');
+      return { ok: false };
+    }
+    const deb = engine.debitForActiveRound(betAmount, 'mines', `Mines auto (${mineCount} mines)`);
+    if (!deb.ok) {
+      setError(deb.error || 'Insufficient balance');
+      return { ok: false };
+    }
+    const { floats, hmacHex, nonce } = await engine.fairness.rollFloats(mineCount, 'mines');
+    const roundMines = pickMinesFromFloats(floats, mineCount, 25);
+    const targetPicks = Math.min(autoPicks, Math.max(1, 25 - mineCount));
+    const pool = Array.from({ length: 25 }, (_, i) => i);
+    const picks: number[] = [];
+    for (let i = 0; i < targetPicks; i += 1) {
+      const rIdx = Math.floor(Math.random() * pool.length);
+      picks.push(pool[rIdx]);
+      pool.splice(rIdx, 1);
+    }
+
+    setMines(roundMines);
+    setRevealed([]);
+    setBustedAt(null);
+    setCashoutBanner(null);
+    setRoundMeta({ float: floats[0] ?? 0, hmac: hmacHex, nonce });
+
+    const opened: number[] = [];
+    for (const tile of picks) {
+      if (!isTurbo) await new Promise((r) => setTimeout(r, 110));
+      if (roundMines.includes(tile)) {
+        setRevealed(opened);
+        setBustedAt(tile);
+        await engine.creditForActiveRound(0, betAmount, 'mines', 'Mines auto HIT bomb', 0, floats[0] ?? 0, hmacHex, nonce);
+        setLosses((l) => l + 1);
+        setNet((n) => n - betAmount);
+        return { ok: true, won: false, profitDelta: -betAmount };
+      }
+      opened.push(tile);
+      setRevealed([...opened]);
+    }
+
+    const mult = computeMinesMultiplier(mineCount, opened.length);
+    const payout = Number((betAmount * mult).toFixed(6));
+    await engine.creditForActiveRound(payout, betAmount, 'mines', `Mines auto cashout ${mult.toFixed(2)}×`, mult, floats[0] ?? 0, hmacHex, nonce);
+    const delta = payout - betAmount;
+    setCashoutBanner({ mult, amount: payout });
+    setWins((w) => w + 1);
+    setNet((n) => n + delta);
+    return { ok: true, won: true, profitDelta: delta };
+  };
+
+  const auto = useAutoBet({
+    baseBet: betAmount,
+    balance: engine.balance,
+    onChangeBet: setBetAmount,
+    sessionProfit: net,
+    runRound: (isTurbo) => runAutoRound(isTurbo),
+    delayMs: { normal: 520, turbo: 120 },
+    onError: setError,
+  });
+
   const revealAll = !active && roundMeta !== null;
 
   return (
@@ -122,7 +187,11 @@ export function MinesGame({ engine, onBack }: MinesGameProps) {
       engine={engine}
       betAmount={betAmount}
       onChangeBet={(v) => !active && setBetAmount(v)}
-      showModeTabs={false}
+      mode={auto.mode}
+      onModeChange={(m) => { if (!active) auto.setMode(m); }}
+      turbo={auto.turbo}
+      onToggleTurbo={auto.toggleTurbo}
+      autoPanel={auto.panel}
       sessionWins={wins}
       sessionLosses={losses}
       sessionProfit={net}
@@ -178,7 +247,7 @@ export function MinesGame({ engine, onBack }: MinesGameProps) {
       }
       controls={
         <>
-          {active && (
+          {auto.mode === 'manual' && active && (
             <button
               type="button"
               onClick={pickRandom}
@@ -189,19 +258,25 @@ export function MinesGame({ engine, onBack }: MinesGameProps) {
             </button>
           )}
           <PrimaryBetButton
-            label={active ? (revealed.length > 0 ? `Cashout ${currentMult.toFixed(2)}×` : 'Select Tile...') : 'Bet'}
-            disabled={active && revealed.length === 0}
-            onClick={() => (active ? void cashout() : void startRound())}
+            label={
+              auto.mode === 'auto'
+                ? (auto.autoRunning ? 'Stop Auto' : 'Start Auto')
+                : active
+                  ? (revealed.length > 0 ? `Cashout ${currentMult.toFixed(2)}×` : 'Select Tile...')
+                  : 'Bet'
+            }
+            disabled={auto.mode === 'manual' && active && revealed.length === 0}
+            onClick={() => (auto.mode === 'auto' ? auto.toggleAuto() : active ? void cashout() : void startRound())}
           />
           {error && <p className="text-xs text-rose-400 font-medium">{error}</p>}
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className={`grid gap-2.5 ${auto.mode === 'auto' ? 'grid-cols-3' : 'grid-cols-2'}`}>
             <label className="space-y-1">
               <span className="text-xs text-slate-400 font-medium">Mines</span>
               <input
                 type="number"
                 min={1}
                 max={24}
-                disabled={active}
+                disabled={active || auto.autoRunning}
                 value={mineCount}
                 onChange={(e) => setMineCount(Math.max(1, Math.min(24, Number(e.target.value) || 1)))}
                 className="w-full rounded-xl border border-white/10 bg-[#121822] px-3 py-2 font-mono text-sm font-bold text-white tabular-nums"
@@ -213,6 +288,21 @@ export function MinesGame({ engine, onBack }: MinesGameProps) {
                 {Math.max(0, gemsLeft)}
               </div>
             </div>
+            {auto.mode === 'auto' && (
+              <label className="space-y-1">
+                <span className="text-xs text-slate-400 font-medium">Picks</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={Math.max(1, 25 - mineCount)}
+                  disabled={auto.autoRunning}
+                  value={Math.min(autoPicks, Math.max(1, 25 - mineCount))}
+                  onChange={(e) => setAutoPicks(Math.max(1, Math.min(25 - mineCount, Number(e.target.value) || 1)))}
+                  aria-label="Auto picks before cashout"
+                  className="w-full rounded-xl border border-white/10 bg-[#121822] px-3 py-2 font-mono text-sm font-bold text-[#2fe382] tabular-nums"
+                />
+              </label>
+            )}
           </div>
           <input
             type="range"

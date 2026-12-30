@@ -5,6 +5,7 @@ import {
   type DifficultyLevel,
 } from '../../utils/gameMath';
 import { GameShell, PrimaryBetButton, ProfitReadout } from './GameShell';
+import { useAutoBet, type AutoRoundOutcome } from './AutoBetPanel';
 import { DieFace } from './DieFace';
 
 interface SnakesGameProps {
@@ -16,6 +17,7 @@ export function SnakesGame({ engine, onBack }: SnakesGameProps) {
   const [betAmount, setBetAmount] = useState(10);
   const [difficulty, setDifficulty] = useState<DifficultyLevel>('medium');
   const [diceCount, setDiceCount] = useState(2);
+  const [autoRolls, setAutoRolls] = useState(2);
   const [active, setActive] = useState(false);
   const [position, setPosition] = useState(0);
   const [diceValues, setDiceValues] = useState<number[]>([3, 2]);
@@ -27,9 +29,9 @@ export function SnakesGame({ engine, onBack }: SnakesGameProps) {
   const [net, setNet] = useState(0);
   const [error, setError] = useState('');
 
-  const board = useMemo(() => generateSnakesBoard(difficulty), [difficulty]);
+  const board = useMemo(() => generateSnakesBoard(difficulty, diceCount), [difficulty, diceCount]);
 
-  const roll = async () => {
+  const roll = async (isTurbo = false) => {
     if (rolling) return;
     setError('');
     if (!active) {
@@ -51,7 +53,7 @@ export function SnakesGame({ engine, onBack }: SnakesGameProps) {
     const { floats, hmacHex, nonce } = await engine.fairness.rollFloats(diceCount, `snakes-${position}`);
     const rolled = floats.map((f) => Math.floor(f * 6) + 1);
     const sum = rolled.reduce((a, b) => a + b, 0);
-    await new Promise((r) => setTimeout(r, 340));
+    await new Promise((r) => setTimeout(r, isTurbo ? 50 : 340));
     setDiceValues(rolled);
     setRolling(false);
     setRoundMeta({ float: floats[0] ?? 0, hmac: hmacHex, nonce });
@@ -79,6 +81,66 @@ export function SnakesGame({ engine, onBack }: SnakesGameProps) {
     setWins((w) => w + 1);
     setNet((n) => n + (payout - betAmount));
   };
+
+  const runAutoRound = async (isTurbo: boolean): Promise<AutoRoundOutcome> => {
+    setError('');
+    if (betAmount <= 0 || betAmount > engine.balance) {
+      setError('Invalid bet amount');
+      return { ok: false };
+    }
+    const deb = engine.debitForActiveRound(betAmount, 'snakes', `Snakes auto (${difficulty})`);
+    if (!deb.ok) {
+      setError(deb.error || 'Insufficient balance');
+      return { ok: false };
+    }
+    let pos = 0;
+    let mult = 1;
+    let lastMeta = { float: 0, hmac: '', nonce: 0 };
+    setPosition(0);
+    setTotalMult(1);
+
+    const rollsTarget = Math.max(1, Math.min(6, autoRolls));
+    for (let i = 0; i < rollsTarget; i += 1) {
+      setRolling(true);
+      const { floats, hmacHex, nonce } = await engine.fairness.rollFloats(diceCount, `snakes-auto-${i}-${pos}`);
+      const rolled = floats.map((f) => Math.floor(f * 6) + 1);
+      const sum = rolled.reduce((a, b) => a + b, 0);
+      await new Promise((r) => setTimeout(r, isTurbo ? 50 : 260));
+      setDiceValues(rolled);
+      setRolling(false);
+      lastMeta = { float: floats[0] ?? 0, hmac: hmacHex, nonce };
+      setRoundMeta(lastMeta);
+
+      pos = (pos + sum) % 12;
+      setPosition(pos);
+      const landed = board[pos];
+      if (landed.isSnake) {
+        await engine.creditForActiveRound(0, betAmount, 'snakes', 'Snakes auto BUST', 0, lastMeta.float, lastMeta.hmac, lastMeta.nonce);
+        setLosses((l) => l + 1);
+        setNet((n) => n - betAmount);
+        return { ok: true, won: false, profitDelta: -betAmount };
+      }
+      mult = Number((mult * landed.multiplier).toFixed(2));
+      setTotalMult(mult);
+    }
+
+    const payout = Number((betAmount * mult).toFixed(6));
+    await engine.creditForActiveRound(payout, betAmount, 'snakes', `Snakes auto cashout ${mult.toFixed(2)}×`, mult, lastMeta.float, lastMeta.hmac, lastMeta.nonce);
+    const delta = payout - betAmount;
+    setWins((w) => w + 1);
+    setNet((n) => n + delta);
+    return { ok: true, won: true, profitDelta: delta };
+  };
+
+  const auto = useAutoBet({
+    baseBet: betAmount,
+    balance: engine.balance,
+    onChangeBet: setBetAmount,
+    sessionProfit: net,
+    runRound: (isTurbo) => runAutoRound(isTurbo),
+    delayMs: { normal: 460, turbo: 120 },
+    onError: setError,
+  });
 
   const renderTile = (tileIdx: number) => {
     const t = board[tileIdx];
@@ -112,7 +174,11 @@ export function SnakesGame({ engine, onBack }: SnakesGameProps) {
       engine={engine}
       betAmount={betAmount}
       onChangeBet={(v) => !active && setBetAmount(v)}
-      showModeTabs={false}
+      mode={auto.mode}
+      onModeChange={(m) => { if (!active) auto.setMode(m); }}
+      turbo={auto.turbo}
+      onToggleTurbo={auto.toggleTurbo}
+      autoPanel={auto.panel}
       sessionWins={wins}
       sessionLosses={losses}
       sessionProfit={net}
@@ -146,20 +212,26 @@ export function SnakesGame({ engine, onBack }: SnakesGameProps) {
       }
       controls={
         <>
-          {active && totalMult > 1 && (
+          {auto.mode === 'manual' && active && totalMult > 1 && (
             <PrimaryBetButton label={`Cashout ${totalMult.toFixed(2)}×`} onClick={() => void cashout()} />
           )}
           <PrimaryBetButton
-            variant={active && totalMult > 1 ? 'slate' : 'green'}
-            label={rolling ? 'Rolling...' : 'Roll'}
-            onClick={() => void roll()}
+            variant={auto.mode === 'manual' && active && totalMult > 1 ? 'slate' : 'green'}
+            label={
+              auto.mode === 'auto'
+                ? (auto.autoRunning ? 'Stop Auto' : 'Start Auto')
+                : rolling
+                  ? 'Rolling...'
+                  : 'Roll'
+            }
+            onClick={() => (auto.mode === 'auto' ? auto.toggleAuto() : void roll(auto.turbo))}
           />
           {error && <p className="text-xs text-rose-400 font-medium">{error}</p>}
-          <div className="grid grid-cols-2 gap-2">
+          <div className={`grid gap-2 ${auto.mode === 'auto' ? 'grid-cols-3' : 'grid-cols-2'}`}>
             <label className="space-y-1">
               <span className="text-xs text-slate-400 font-medium">Dice</span>
               <select
-                disabled={active}
+                disabled={active || auto.autoRunning}
                 value={diceCount}
                 onChange={(e) => setDiceCount(Number(e.target.value))}
                 className="w-full rounded-xl border border-white/10 bg-[#121822] px-3 py-2 text-sm font-semibold text-white"
@@ -170,7 +242,7 @@ export function SnakesGame({ engine, onBack }: SnakesGameProps) {
             <label className="space-y-1">
               <span className="text-xs text-slate-400 font-medium">Difficulty</span>
               <select
-                disabled={active}
+                disabled={active || auto.autoRunning}
                 value={difficulty}
                 onChange={(e) => setDifficulty(e.target.value as DifficultyLevel)}
                 className="w-full rounded-xl border border-white/10 bg-[#121822] px-3 py-2 text-sm font-semibold text-white"
@@ -181,6 +253,21 @@ export function SnakesGame({ engine, onBack }: SnakesGameProps) {
                 <option value="expert">Expert</option>
               </select>
             </label>
+            {auto.mode === 'auto' && (
+              <label className="space-y-1">
+                <span className="text-xs text-slate-400 font-medium">Rolls</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={6}
+                  disabled={auto.autoRunning}
+                  value={autoRolls}
+                  onChange={(e) => setAutoRolls(Math.max(1, Math.min(6, Number(e.target.value) || 1)))}
+                  aria-label="Auto rolls before cashout"
+                  className="w-full rounded-xl border border-white/10 bg-[#121822] px-3 py-2 font-mono text-sm font-bold text-[#2fe382] tabular-nums"
+                />
+              </label>
+            )}
           </div>
           <ProfitReadout label={`Total Profit (${totalMult.toFixed(2)}×)`} value={active ? Number((betAmount * totalMult).toFixed(4)) : 0} currency={engine.currency} />
         </>

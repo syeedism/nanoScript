@@ -7,6 +7,7 @@ import {
   type PlayingCard,
 } from '../../utils/gameMath';
 import { GameShell, PrimaryBetButton, ProfitReadout } from './GameShell';
+import { useAutoBet, type AutoRoundOutcome } from './AutoBetPanel';
 import { PlayingCardView } from './PlayingCardView';
 
 interface HiloGameProps {
@@ -16,6 +17,7 @@ interface HiloGameProps {
 
 export function HiloGame({ engine, onBack }: HiloGameProps) {
   const [betAmount, setBetAmount] = useState(10);
+  const [autoSteps, setAutoSteps] = useState(2);
   const [active, setActive] = useState(false);
   const [currentCard, setCurrentCard] = useState<PlayingCard>({ rank: 2, suit: 'hearts' });
   const [history, setHistory] = useState<PlayingCard[]>([{ rank: 2, suit: 'hearts' }]);
@@ -86,6 +88,71 @@ export function HiloGame({ engine, onBack }: HiloGameProps) {
     setNet((n) => n + (payout - betAmount));
   };
 
+  const runAutoRound = async (isTurbo: boolean): Promise<AutoRoundOutcome> => {
+    setError('');
+    if (betAmount <= 0 || betAmount > engine.balance) {
+      setError('Invalid bet amount');
+      return { ok: false };
+    }
+    const deb = engine.debitForActiveRound(betAmount, 'hilo', 'Hilo auto');
+    if (!deb.ok) {
+      setError(deb.error || 'Insufficient balance');
+      return { ok: false };
+    }
+    const startRoll = await engine.fairness.rollFloat('hilo-start');
+    let card = cardFromFloat(startRoll.float);
+    const localHistory: PlayingCard[] = [card];
+    let mult = 1;
+    let lastMeta = { float: startRoll.float, hmac: startRoll.hmacHex, nonce: startRoll.nonce };
+    setCurrentCard(card);
+    setHistory(localHistory);
+    setTotalMult(1);
+    setRoundMeta(lastMeta);
+
+    const stepsTarget = Math.max(1, Math.min(10, autoSteps));
+    for (let i = 0; i < stepsTarget; i += 1) {
+      if (!isTurbo) await new Promise((r) => setTimeout(r, 180));
+      const dir: 'higher' | 'lower' = card.rank <= 7 ? 'higher' : 'lower';
+      const stepOdds = computeHiloOdds(card.rank);
+      const { float, hmacHex, nonce } = await engine.fairness.rollFloat(`hilo-${i + 1}`);
+      const next = cardFromFloat(float);
+      const won = dir === 'higher' ? next.rank >= card.rank : next.rank <= card.rank;
+      lastMeta = { float, hmac: hmacHex, nonce };
+      localHistory.push(next);
+      setCurrentCard(next);
+      setHistory([...localHistory].slice(-6));
+      setRoundMeta(lastMeta);
+
+      if (!won) {
+        await engine.creditForActiveRound(0, betAmount, 'hilo', `Hilo auto BUST on ${dir}`, 0, float, hmacHex, nonce);
+        setLosses((l) => l + 1);
+        setNet((n) => n - betAmount);
+        return { ok: true, won: false, profitDelta: -betAmount };
+      }
+      const multStep = dir === 'higher' ? stepOdds.higherMult : stepOdds.lowerMult;
+      mult = Number((mult * multStep).toFixed(2));
+      setTotalMult(mult);
+      card = next;
+    }
+
+    const payout = Number((betAmount * mult).toFixed(6));
+    await engine.creditForActiveRound(payout, betAmount, 'hilo', `Hilo auto cashout ${mult.toFixed(2)}×`, mult, lastMeta.float, lastMeta.hmac, lastMeta.nonce);
+    const delta = payout - betAmount;
+    setWins((w) => w + 1);
+    setNet((n) => n + delta);
+    return { ok: true, won: true, profitDelta: delta };
+  };
+
+  const auto = useAutoBet({
+    baseBet: betAmount,
+    balance: engine.balance,
+    onChangeBet: setBetAmount,
+    sessionProfit: net,
+    runRound: (isTurbo) => runAutoRound(isTurbo),
+    delayMs: { normal: 460, turbo: 120 },
+    onError: setError,
+  });
+
   return (
     <GameShell
       title="Hilo"
@@ -93,7 +160,11 @@ export function HiloGame({ engine, onBack }: HiloGameProps) {
       engine={engine}
       betAmount={betAmount}
       onChangeBet={(v) => !active && setBetAmount(v)}
-      showModeTabs={false}
+      mode={auto.mode}
+      onModeChange={(m) => { if (!active) auto.setMode(m); }}
+      turbo={auto.turbo}
+      onToggleTurbo={auto.toggleTurbo}
+      autoPanel={auto.panel}
       sessionWins={wins}
       sessionLosses={losses}
       sessionProfit={net}
@@ -172,18 +243,40 @@ export function HiloGame({ engine, onBack }: HiloGameProps) {
       controls={
         <>
           <PrimaryBetButton
-            label={active ? (history.length > 1 ? `Cashout ${totalMult.toFixed(2)}×` : 'Predict Higher / Lower') : 'Bet'}
-            disabled={active && history.length <= 1}
-            onClick={() => (active ? void cashout() : void startRound())}
+            label={
+              auto.mode === 'auto'
+                ? (auto.autoRunning ? 'Stop Auto' : 'Start Auto')
+                : active
+                  ? (history.length > 1 ? `Cashout ${totalMult.toFixed(2)}×` : 'Predict Higher / Lower')
+                  : 'Bet'
+            }
+            disabled={auto.mode === 'manual' && active && history.length <= 1}
+            onClick={() => (auto.mode === 'auto' ? auto.toggleAuto() : active ? void cashout() : void startRound())}
           />
           {error && <p className="text-xs text-rose-400 font-medium">{error}</p>}
-          <button
-            type="button"
-            onClick={() => void skipCard()}
-            className="w-full rounded-xl bg-[#273142] py-2.5 text-xs font-semibold text-white hover:bg-[#323f54]"
-          >
-            Skip Card »
-          </button>
+          {auto.mode === 'auto' ? (
+            <label className="space-y-1">
+              <span className="text-xs text-slate-400 font-medium">Target Cards (Smart Hi/Lo)</span>
+              <input
+                type="number"
+                min={1}
+                max={10}
+                disabled={auto.autoRunning}
+                value={autoSteps}
+                onChange={(e) => setAutoSteps(Math.max(1, Math.min(10, Number(e.target.value) || 1)))}
+                aria-label="Auto cards before cashout"
+                className="w-full rounded-xl border border-white/10 bg-[#121822] px-3 py-2 font-mono text-sm font-bold text-[#2fe382] tabular-nums"
+              />
+            </label>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void skipCard()}
+              className="w-full rounded-xl bg-[#273142] py-2.5 text-xs font-semibold text-white hover:bg-[#323f54]"
+            >
+              Skip Card »
+            </button>
+          )}
         </>
       }
     />

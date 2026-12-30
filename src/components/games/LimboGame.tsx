@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import type { GameEngineContext } from '../../sdk/pluginAdapters';
 import {
@@ -7,6 +7,7 @@ import {
   floatToLimboMultiplier,
 } from '../../utils/gameMath';
 import { GameShell, PrimaryBetButton, ProfitReadout } from './GameShell';
+import { useAutoBet, type AutoRoundOutcome } from './AutoBetPanel';
 
 interface LimboGameProps {
   engine: GameEngineContext;
@@ -16,9 +17,6 @@ interface LimboGameProps {
 export function LimboGame({ engine, onBack }: LimboGameProps) {
   const [targetMult, setTargetMult] = useState(2.0);
   const [betAmount, setBetAmount] = useState(10);
-  const [mode, setMode] = useState<'manual' | 'auto'>('manual');
-  const [turbo, setTurbo] = useState(false);
-  const [autoRunning, setAutoRunning] = useState(false);
   const [displayMult, setDisplayMult] = useState(88.52);
   const [lastWon, setLastWon] = useState<boolean | null>(true);
   const [history, setHistory] = useState<Array<{ mult: number; won: boolean }>>([
@@ -38,13 +36,12 @@ export function LimboGame({ engine, onBack }: LimboGameProps) {
   const winChance = computeDiceWinChance(targetMult);
   const profitOnWin = Number((betAmount * (targetMult - 1)).toFixed(4));
 
-  const runBet = async () => {
-    if (runningRef.current) return;
+  const runBet = async (isTurbo = false): Promise<AutoRoundOutcome> => {
+    if (runningRef.current) return { ok: false };
     setError('');
     if (betAmount <= 0 || betAmount > engine.balance) {
       setError('Invalid bet amount');
-      setAutoRunning(false);
-      return;
+      return { ok: false };
     }
 
     runningRef.current = true;
@@ -53,7 +50,7 @@ export function LimboGame({ engine, onBack }: LimboGameProps) {
     const won = result >= targetMult;
     const payout = won ? Number((betAmount * targetMult).toFixed(6)) : 0;
 
-    if (!turbo) {
+    if (!isTurbo) {
       const steps = 8;
       for (let i = 1; i <= steps; i += 1) {
         setDisplayMult(Number((1 + ((result - 1) * i) / steps).toFixed(2)));
@@ -76,22 +73,27 @@ export function LimboGame({ engine, onBack }: LimboGameProps) {
 
     if (!res.ok) {
       setError(res.error || 'Bet rejected');
-      setAutoRunning(false);
-      return;
+      return { ok: false };
     }
 
+    const delta = payout - betAmount;
     setLastWon(won);
     setHistory((h) => [...h.slice(-7), { mult: result, won }]);
     if (won) setWins((w) => w + 1);
     else setLosses((l) => l + 1);
-    setNet((n) => n + (payout - betAmount));
+    setNet((n) => n + delta);
+    return { ok: true, won, profitDelta: delta };
   };
 
-  useEffect(() => {
-    if (!autoRunning) return;
-    const timer = window.setInterval(() => void runBet(), turbo ? 220 : 650);
-    return () => window.clearInterval(timer);
-  }, [autoRunning, targetMult, betAmount, turbo]);
+  const auto = useAutoBet({
+    baseBet: betAmount,
+    balance: engine.balance,
+    onChangeBet: setBetAmount,
+    sessionProfit: net,
+    runRound: (isTurbo) => runBet(isTurbo),
+    delayMs: { normal: 400, turbo: 100 },
+    onError: setError,
+  });
 
   return (
     <GameShell
@@ -100,13 +102,11 @@ export function LimboGame({ engine, onBack }: LimboGameProps) {
       engine={engine}
       betAmount={betAmount}
       onChangeBet={setBetAmount}
-      mode={mode}
-      onModeChange={(m) => {
-        setMode(m);
-        setAutoRunning(false);
-      }}
-      turbo={turbo}
-      onToggleTurbo={() => setTurbo((t) => !t)}
+      mode={auto.mode}
+      onModeChange={auto.setMode}
+      turbo={auto.turbo}
+      onToggleTurbo={auto.toggleTurbo}
+      autoPanel={auto.panel}
       sessionWins={wins}
       sessionLosses={losses}
       sessionProfit={net}
@@ -174,8 +174,8 @@ export function LimboGame({ engine, onBack }: LimboGameProps) {
       controls={
         <>
           <PrimaryBetButton
-            label={autoRunning ? 'Stop Auto' : mode === 'auto' ? 'Start Auto' : 'Bet'}
-            onClick={() => (mode === 'auto' ? setAutoRunning((r) => !r) : void runBet())}
+            label={auto.autoRunning ? 'Stop Auto' : auto.mode === 'auto' ? 'Start Auto' : 'Bet'}
+            onClick={() => (auto.mode === 'auto' ? auto.toggleAuto() : void runBet(auto.turbo))}
           />
           {error && <p className="text-xs text-rose-400 font-medium">{error}</p>}
           <ProfitReadout label="Profit on Win" value={profitOnWin} currency={engine.currency} />

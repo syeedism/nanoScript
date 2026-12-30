@@ -1,0 +1,30 @@
+# Render Blueprint for NanoVault (Full-Stack Express + React Vite + Supabase)
+# Connect your GitHub repo in Render -> Blueprints and fill in secret values in the dashboard.
+
+services:
+  - type: web
+    name: nanovault
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start:prod
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      - key: ADMIN_EMAIL
+        value: syeedly@gmail.com
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: ALLOWED_ORIGIN
+        sync: false

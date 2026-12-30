@@ -3,6 +3,7 @@ import { X } from 'lucide-react';
 import type { GameEngineContext } from '../../sdk/pluginAdapters';
 import { floatToLimboMultiplier } from '../../utils/gameMath';
 import { GameShell, PrimaryBetButton } from './GameShell';
+import { useAutoBet, type AutoRoundOutcome } from './AutoBetPanel';
 
 interface SlideGameProps {
   engine: GameEngineContext;
@@ -21,12 +22,12 @@ export function SlideGame({ engine, onBack }: SlideGameProps) {
   const [net, setNet] = useState(0);
   const [error, setError] = useState('');
 
-  const runSlide = async () => {
-    if (sliding) return;
+  const runSlide = async (isTurbo = false): Promise<AutoRoundOutcome> => {
+    if (sliding) return { ok: false };
     setError('');
     if (betAmount <= 0 || betAmount > engine.balance) {
       setError('Invalid bet amount');
-      return;
+      return { ok: false };
     }
 
     setSliding(true);
@@ -42,7 +43,7 @@ export function SlideGame({ engine, onBack }: SlideGameProps) {
       setOffsetPx(-(winIdx * 108 - 108 * 2));
     });
 
-    await new Promise((r) => setTimeout(r, 2300));
+    await new Promise((r) => setTimeout(r, isTurbo ? 240 : 2300));
     const won = result >= targetMult;
     const payout = won ? Number((betAmount * targetMult).toFixed(6)) : 0;
 
@@ -60,14 +61,26 @@ export function SlideGame({ engine, onBack }: SlideGameProps) {
 
     if (!res.ok) {
       setError(res.error || 'Bet rejected');
-      return;
+      return { ok: false };
     }
 
+    const delta = payout - betAmount;
     setHistory((h) => [...h.slice(-5), result]);
     if (won) setWins((w) => w + 1);
     else setLosses((l) => l + 1);
-    setNet((n) => n + (payout - betAmount));
+    setNet((n) => n + delta);
+    return { ok: true, won, profitDelta: delta };
   };
+
+  const auto = useAutoBet({
+    baseBet: betAmount,
+    balance: engine.balance,
+    onChangeBet: setBetAmount,
+    sessionProfit: net,
+    runRound: (isTurbo) => runSlide(isTurbo),
+    delayMs: { normal: 460, turbo: 120 },
+    onError: setError,
+  });
 
   const cardBg = (m: number) => {
     if (m >= 10) return 'from-[#611d24] to-[#2e0d12] border-rose-500/50 text-rose-100';
@@ -82,7 +95,11 @@ export function SlideGame({ engine, onBack }: SlideGameProps) {
       engine={engine}
       betAmount={betAmount}
       onChangeBet={setBetAmount}
-      showModeTabs={false}
+      mode={auto.mode}
+      onModeChange={auto.setMode}
+      turbo={auto.turbo}
+      onToggleTurbo={auto.toggleTurbo}
+      autoPanel={auto.panel}
       sessionWins={wins}
       sessionLosses={losses}
       sessionProfit={net}
@@ -107,7 +124,9 @@ export function SlideGame({ engine, onBack }: SlideGameProps) {
               className="flex items-center gap-2 px-4"
               style={{
                 transform: `translateX(${offsetPx}px)`,
-                transition: sliding ? 'transform 2.2s cubic-bezier(0.12, 0.9, 0.25, 1)' : 'none',
+                transition: sliding
+                  ? `transform ${auto.turbo ? '0.2s' : '2.2s'} cubic-bezier(0.12, 0.9, 0.25, 1)`
+                  : 'none',
               }}
             >
               {cards.map((m, i) => (
@@ -136,7 +155,11 @@ export function SlideGame({ engine, onBack }: SlideGameProps) {
       }
       controls={
         <>
-          <PrimaryBetButton label={sliding ? 'Sliding...' : 'Bet'} disabled={sliding} onClick={() => void runSlide()} />
+          <PrimaryBetButton
+            label={auto.autoRunning ? 'Stop Auto' : auto.mode === 'auto' ? 'Start Auto' : sliding ? 'Sliding...' : 'Bet'}
+            disabled={auto.mode === 'manual' && sliding}
+            onClick={() => (auto.mode === 'auto' ? auto.toggleAuto() : void runSlide(auto.turbo))}
+          />
           {error && <p className="text-xs text-rose-400 font-medium">{error}</p>}
           <label className="space-y-1">
             <span className="text-xs text-slate-400 font-medium">Target Multiplier</span>

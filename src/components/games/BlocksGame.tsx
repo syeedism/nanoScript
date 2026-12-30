@@ -9,6 +9,7 @@ import {
   type DifficultyLevel,
 } from '../../utils/gameMath';
 import { GameShell, PrimaryBetButton } from './GameShell';
+import { useAutoBet, type AutoRoundOutcome } from './AutoBetPanel';
 
 interface BlocksGameProps {
   engine: GameEngineContext;
@@ -30,12 +31,12 @@ export function BlocksGame({ engine, onBack }: BlocksGameProps) {
   const winChance = 100 - target;
   const multiplier = computeDiceMultiplier(winChance);
 
-  const play = async () => {
-    if (rolling) return;
+  const play = async (isTurbo = false): Promise<AutoRoundOutcome> => {
+    if (rolling) return { ok: false };
     setError('');
     if (betAmount <= 0 || betAmount > engine.balance) {
       setError('Invalid bet amount');
-      return;
+      return { ok: false };
     }
 
     setRolling(true);
@@ -43,11 +44,13 @@ export function BlocksGame({ engine, onBack }: BlocksGameProps) {
     const rollVal = (floats[0] ?? 0) * 100;
     const hitTileIdx = Math.floor((floats[1] ?? 0) * tiles.length) % tiles.length;
 
-    await new Promise((r) => setTimeout(r, 220));
+    if (!isTurbo) {
+      await new Promise((r) => setTimeout(r, 220));
+    }
     setActiveIdx(hitTileIdx);
     const hitSlider = evaluateDiceRoll(rollVal, target, 'over');
     const tileMult = tiles[hitTileIdx] ?? 0.3;
-    const finalMult = hitSlider ? Number((tileMult * multiplier * 0.5).toFixed(2)) : 0;
+    const finalMult = hitSlider ? Number((tileMult * multiplier).toFixed(2)) : 0;
     const payout = Number((betAmount * finalMult).toFixed(6));
 
     const res = await engine.settleAndLog({
@@ -64,13 +67,25 @@ export function BlocksGame({ engine, onBack }: BlocksGameProps) {
 
     if (!res.ok) {
       setError(res.error || 'Bet rejected');
-      return;
+      return { ok: false };
     }
 
+    const delta = payout - betAmount;
     if (finalMult > 0) setWins((w) => w + 1);
     else setLosses((l) => l + 1);
-    setNet((n) => n + (payout - betAmount));
+    setNet((n) => n + delta);
+    return { ok: true, won: finalMult >= 1, profitDelta: delta };
   };
+
+  const auto = useAutoBet({
+    baseBet: betAmount,
+    balance: engine.balance,
+    onChangeBet: setBetAmount,
+    sessionProfit: net,
+    runRound: (isTurbo) => play(isTurbo),
+    delayMs: { normal: 420, turbo: 110 },
+    onError: setError,
+  });
 
   return (
     <GameShell
@@ -79,7 +94,11 @@ export function BlocksGame({ engine, onBack }: BlocksGameProps) {
       engine={engine}
       betAmount={betAmount}
       onChangeBet={setBetAmount}
-      showModeTabs={false}
+      mode={auto.mode}
+      onModeChange={auto.setMode}
+      turbo={auto.turbo}
+      onToggleTurbo={auto.toggleTurbo}
+      autoPanel={auto.panel}
       sessionWins={wins}
       sessionLosses={losses}
       sessionProfit={net}
@@ -179,7 +198,11 @@ export function BlocksGame({ engine, onBack }: BlocksGameProps) {
       }
       controls={
         <>
-          <PrimaryBetButton label={rolling ? 'Rolling...' : 'Bet'} disabled={rolling} onClick={() => void play()} />
+          <PrimaryBetButton
+            label={auto.autoRunning ? 'Stop Auto' : auto.mode === 'auto' ? 'Start Auto' : rolling ? 'Rolling...' : 'Bet'}
+            disabled={auto.mode === 'manual' && rolling}
+            onClick={() => (auto.mode === 'auto' ? auto.toggleAuto() : void play(auto.turbo))}
+          />
           {error && <p className="text-xs text-rose-400 font-medium">{error}</p>}
           <label className="space-y-1">
             <span className="text-xs text-slate-400 font-medium">Difficulty</span>

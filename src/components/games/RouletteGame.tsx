@@ -7,6 +7,7 @@ import {
   type RouletteBetKey,
 } from '../../utils/gameMath';
 import { GameShell, PrimaryBetButton } from './GameShell';
+import { useAutoBet, type AutoRoundOutcome } from './AutoBetPanel';
 
 interface RouletteGameProps {
   engine: GameEngineContext;
@@ -45,22 +46,24 @@ export function RouletteGame({ engine, onBack }: RouletteGameProps) {
     });
   };
 
-  const spin = async () => {
-    if (spinning) return;
+  const spin = async (isTurbo = false): Promise<AutoRoundOutcome> => {
+    if (spinning) return { ok: false };
     setError('');
     if (totalBet <= 0 || totalBet > engine.balance) {
       setError(totalBet <= 0 ? 'Place chips on the board first' : 'Insufficient balance');
-      return;
+      return { ok: false };
     }
 
     setSpinning(true);
     const { float, hmacHex, nonce } = await engine.fairness.rollFloat('roulette');
     const winningNum = Math.floor(float * 37);
 
-    // Quick number shuffle animation
-    for (let i = 0; i < 8; i += 1) {
-      setResultNum(Math.floor(Math.random() * 37));
-      await new Promise((r) => setTimeout(r, 75));
+    // Quick number shuffle animation (skipped in Turbo mode)
+    if (!isTurbo) {
+      for (let i = 0; i < 8; i += 1) {
+        setResultNum(Math.floor(Math.random() * 37));
+        await new Promise((r) => setTimeout(r, 75));
+      }
     }
     setResultNum(winningNum);
 
@@ -80,13 +83,37 @@ export function RouletteGame({ engine, onBack }: RouletteGameProps) {
 
     if (!res.ok) {
       setError(res.error || 'Bet rejected');
-      return;
+      return { ok: false };
     }
 
+    const delta = payout - totalBet;
     if (payout > 0) setWins((w) => w + 1);
     else setLosses((l) => l + 1);
-    setNet((n) => n + (payout - totalBet));
+    setNet((n) => n + delta);
+    return { ok: true, won: payout >= totalBet, profitDelta: delta };
   };
+
+  const scaleBetsToTotal = (nextTotal: number) => {
+    if (totalBet <= 0 || nextTotal <= 0) return;
+    const factor = nextTotal / totalBet;
+    setBets((prev) => {
+      const next: Partial<Record<RouletteBetKey, number>> = {};
+      for (const [k, v] of Object.entries(prev)) {
+        if (v && v > 0) next[k as RouletteBetKey] = Number(Math.max(0.01, v * factor).toFixed(2));
+      }
+      return next;
+    });
+  };
+
+  const auto = useAutoBet({
+    baseBet: totalBet,
+    balance: engine.balance,
+    onChangeBet: scaleBetsToTotal,
+    sessionProfit: net,
+    runRound: (isTurbo) => spin(isTurbo),
+    delayMs: { normal: 460, turbo: 120 },
+    onError: (msg) => setError(msg === 'Invalid bet amount' ? 'Place chips on the board first' : msg),
+  });
 
   const chipBadge = (key: RouletteBetKey) => {
     const val = bets[key];
@@ -105,7 +132,11 @@ export function RouletteGame({ engine, onBack }: RouletteGameProps) {
       engine={engine}
       betAmount={chipValue}
       onChangeBet={setChipValue}
-      showModeTabs={false}
+      mode={auto.mode}
+      onModeChange={auto.setMode}
+      turbo={auto.turbo}
+      onToggleTurbo={auto.toggleTurbo}
+      autoPanel={auto.panel}
       sessionWins={wins}
       sessionLosses={losses}
       sessionProfit={net}
@@ -254,7 +285,11 @@ export function RouletteGame({ engine, onBack }: RouletteGameProps) {
       }
       controls={
         <>
-          <PrimaryBetButton label={spinning ? 'Spinning...' : 'Bet'} disabled={spinning} onClick={() => void spin()} />
+          <PrimaryBetButton
+            label={auto.autoRunning ? 'Stop Auto' : auto.mode === 'auto' ? 'Start Auto' : spinning ? 'Spinning...' : 'Bet'}
+            disabled={auto.mode === 'manual' && spinning}
+            onClick={() => (auto.mode === 'auto' ? auto.toggleAuto() : void spin(auto.turbo))}
+          />
           {error && <p className="text-xs text-rose-400 font-medium">{error}</p>}
           <div className="rounded-xl bg-[#252f41] px-3 py-2.5 flex items-center justify-between text-xs">
             <span className="text-slate-400">Total Bet</span>

@@ -6,6 +6,7 @@ import {
   type PlayingCard,
 } from '../../utils/gameMath';
 import { GameShell, PrimaryBetButton } from './GameShell';
+import { useAutoBet, type AutoRoundOutcome } from './AutoBetPanel';
 import { PlayingCardView } from './PlayingCardView';
 
 interface BlackjackGameProps {
@@ -135,6 +136,93 @@ export function BlackjackGame({ engine, onBack }: BlackjackGameProps) {
     await finishDealer(next, doubled);
   };
 
+  const runAutoRound = async (isTurbo: boolean): Promise<AutoRoundOutcome> => {
+    setError('');
+    setOutcome('');
+    if (betAmount <= 0 || betAmount > engine.balance) {
+      setError('Invalid bet amount');
+      return { ok: false };
+    }
+    const deb = engine.debitForActiveRound(betAmount, 'blackjack', 'Blackjack auto deal');
+    if (!deb.ok) {
+      setError(deb.error || 'Insufficient balance');
+      return { ok: false };
+    }
+
+    const { floats, hmacHex, nonce } = await engine.fairness.rollFloats(4, 'bj-auto-deal');
+    const pHand = [cardFromFloat(floats[0]), cardFromFloat(floats[2])];
+    const dHand = [cardFromFloat(floats[1]), cardFromFloat(floats[3])];
+    setPlayerCards([...pHand]);
+    setDealerCards([...dHand]);
+    setDealerHidden(true);
+    setRoundMeta({ float: floats[0], hmac: hmacHex, nonce });
+
+    if (scoreBlackjackHand(pHand).isBlackjack) {
+      setDealerHidden(false);
+      const payout = Number((betAmount * 2.5).toFixed(6));
+      await engine.creditForActiveRound(payout, betAmount, 'blackjack', 'BLACKJACK 3:2! (auto)', 2.5, floats[0], hmacHex, nonce);
+      const delta = payout - betAmount;
+      setOutcome('Blackjack! Pays 3 to 2');
+      setWins((w) => w + 1);
+      setNet((n) => n + delta);
+      return { ok: true, won: true, profitDelta: delta };
+    }
+
+    // Basic strategy: hit while under 17
+    let step = 0;
+    while (scoreBlackjackHand(pHand).total < 17 && step < 6) {
+      if (!isTurbo) await new Promise((r) => setTimeout(r, 150));
+      const { float } = await engine.fairness.rollFloat(`bj-auto-hit-${step}`);
+      pHand.push(cardFromFloat(float));
+      setPlayerCards([...pHand]);
+      step += 1;
+    }
+
+    setDealerHidden(false);
+    let dStep = 0;
+    while (scoreBlackjackHand(pHand).total <= 21 && scoreBlackjackHand(dHand).total < 17 && dStep < 6) {
+      if (!isTurbo) await new Promise((r) => setTimeout(r, 140));
+      const { float } = await engine.fairness.rollFloat(`bj-auto-dealer-${dStep}`);
+      dHand.push(cardFromFloat(float));
+      setDealerCards([...dHand]);
+      dStep += 1;
+    }
+
+    const pTotal = scoreBlackjackHand(pHand).total;
+    const dScore = scoreBlackjackHand(dHand);
+    let mult = 0;
+    let msg = 'Dealer wins';
+    if (pTotal > 21) {
+      mult = 0;
+      msg = 'Bust!';
+    } else if (dScore.isBust || pTotal > dScore.total) {
+      mult = 2;
+      msg = 'You win!';
+    } else if (pTotal === dScore.total) {
+      mult = 1;
+      msg = 'Push (Tie)';
+    }
+
+    const payout = Number((betAmount * mult).toFixed(6));
+    await engine.creditForActiveRound(payout, betAmount, 'blackjack', `Blackjack auto: ${msg}`, mult, floats[0], hmacHex, nonce);
+    const delta = payout - betAmount;
+    setOutcome(msg);
+    if (mult > 1) setWins((w) => w + 1);
+    else if (mult === 0) setLosses((l) => l + 1);
+    setNet((n) => n + delta);
+    return { ok: true, won: mult >= 1, profitDelta: delta };
+  };
+
+  const auto = useAutoBet({
+    baseBet: betAmount,
+    balance: engine.balance,
+    onChangeBet: setBetAmount,
+    sessionProfit: net,
+    runRound: (isTurbo) => runAutoRound(isTurbo),
+    delayMs: { normal: 520, turbo: 120 },
+    onError: setError,
+  });
+
   return (
     <GameShell
       title="Blackjack"
@@ -142,7 +230,11 @@ export function BlackjackGame({ engine, onBack }: BlackjackGameProps) {
       engine={engine}
       betAmount={betAmount}
       onChangeBet={(v) => !active && setBetAmount(v)}
-      showModeTabs={false}
+      mode={auto.mode}
+      onModeChange={(m) => { if (!active) auto.setMode(m); }}
+      turbo={auto.turbo}
+      onToggleTurbo={auto.toggleTurbo}
+      autoPanel={auto.panel}
       sessionWins={wins}
       sessionLosses={losses}
       sessionProfit={net}
@@ -192,40 +284,50 @@ export function BlackjackGame({ engine, onBack }: BlackjackGameProps) {
       }
       controls={
         <>
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              disabled={!active}
-              onClick={() => void hit()}
-              className="rounded-xl bg-[#273142] py-2.5 text-xs font-bold text-white hover:bg-[#323f54] disabled:opacity-45"
-            >
-              Hit
-            </button>
-            <button
-              type="button"
-              disabled={!active}
-              onClick={() => void finishDealer(playerCards, activeWager)}
-              className="rounded-xl bg-[#273142] py-2.5 text-xs font-bold text-white hover:bg-[#323f54] disabled:opacity-45"
-            >
-              Stand
-            </button>
-            <button
-              type="button"
-              disabled
-              className="rounded-xl bg-[#222a38] py-2.5 text-xs font-bold text-slate-500 cursor-not-allowed"
-            >
-              Split
-            </button>
-            <button
-              type="button"
-              disabled={!active || playerCards.length !== 2}
-              onClick={() => void doubleDown()}
-              className="rounded-xl bg-[#273142] py-2.5 text-xs font-bold text-white hover:bg-[#323f54] disabled:opacity-45"
-            >
-              Double
-            </button>
-          </div>
-          <PrimaryBetButton label={active ? 'Hand Active...' : 'Bet'} disabled={active} onClick={() => void deal()} />
+          {auto.mode === 'manual' ? (
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={!active}
+                onClick={() => void hit()}
+                className="rounded-xl bg-[#273142] py-2.5 text-xs font-bold text-white hover:bg-[#323f54] disabled:opacity-45"
+              >
+                Hit
+              </button>
+              <button
+                type="button"
+                disabled={!active}
+                onClick={() => void finishDealer(playerCards, activeWager)}
+                className="rounded-xl bg-[#273142] py-2.5 text-xs font-bold text-white hover:bg-[#323f54] disabled:opacity-45"
+              >
+                Stand
+              </button>
+              <button
+                type="button"
+                disabled
+                className="rounded-xl bg-[#222a38] py-2.5 text-xs font-bold text-slate-500 cursor-not-allowed"
+              >
+                Split
+              </button>
+              <button
+                type="button"
+                disabled={!active || playerCards.length !== 2}
+                onClick={() => void doubleDown()}
+                className="rounded-xl bg-[#273142] py-2.5 text-xs font-bold text-white hover:bg-[#323f54] disabled:opacity-45"
+              >
+                Double
+              </button>
+            </div>
+          ) : (
+            <div className="rounded-xl bg-[#141b26] border border-white/5 px-3 py-2 text-[11px] text-slate-300">
+              Auto strategy: <span className="font-semibold text-[#2fe382]">Hit &lt; 17 · Stand 17+</span>
+            </div>
+          )}
+          <PrimaryBetButton
+            label={auto.mode === 'auto' ? (auto.autoRunning ? 'Stop Auto' : 'Start Auto') : active ? 'Hand Active...' : 'Bet'}
+            disabled={auto.mode === 'manual' && active}
+            onClick={() => (auto.mode === 'auto' ? auto.toggleAuto() : void deal())}
+          />
           {error && <p className="text-xs text-rose-400 font-medium">{error}</p>}
           <div className="grid grid-cols-3 gap-1 rounded-xl bg-[#141b26] p-1 border border-white/5">
             {([1, 2, 3] as const).map((h) => (

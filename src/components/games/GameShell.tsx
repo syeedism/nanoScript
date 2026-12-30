@@ -31,6 +31,7 @@ interface GameShellProps {
   onModeChange?: (mode: 'manual' | 'auto') => void;
   turbo?: boolean;
   onToggleTurbo?: () => void;
+  autoPanel?: ReactNode;
   sessionWins?: number;
   sessionLosses?: number;
   sessionProfit?: number;
@@ -51,6 +52,7 @@ export function GameShell({
   onModeChange,
   turbo = false,
   onToggleTurbo,
+  autoPanel,
   sessionWins = 0,
   sessionLosses = 0,
   sessionProfit = 0,
@@ -143,6 +145,8 @@ export function GameShell({
               />
             )}
 
+            {mode === 'auto' && autoPanel}
+
             {showModeTabs && onModeChange && (
               <div className="flex items-center gap-1 rounded-xl bg-[#141b26] p-1 border border-white/5">
                 <button
@@ -167,12 +171,17 @@ export function GameShell({
                   <button
                     type="button"
                     onClick={onToggleTurbo}
-                    aria-label="Toggle turbo animation"
-                    className={`rounded-lg px-2.5 py-2 transition-colors ${
-                      turbo ? 'bg-[#22d37a]/20 text-[#22d37a]' : 'text-slate-400 hover:text-white'
+                    aria-label="Toggle turbo mode"
+                    aria-pressed={turbo}
+                    title="Turbo mode (faster rounds)"
+                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-2 text-[11px] font-bold transition-colors border whitespace-nowrap shrink-0 ${
+                      turbo
+                        ? 'bg-[#22d37a]/20 text-[#22d37a] border-[#22d37a]/40 shadow-[0_0_12px_rgba(34,211,122,0.2)]'
+                        : 'border-transparent text-slate-400 hover:text-white hover:bg-[#212a3b]'
                     }`}
                   >
-                    <Zap className="h-3.5 w-3.5" />
+                    <Zap className="h-3.5 w-3.5" fill={turbo ? 'currentColor' : 'none'} />
+                    <span>Turbo</span>
                   </button>
                 )}
               </div>

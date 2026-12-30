@@ -7,6 +7,7 @@ import {
   type MarbleBetMode,
 } from '../../utils/gameMath';
 import { GameShell, PrimaryBetButton } from './GameShell';
+import { useAutoBet, type AutoRoundOutcome } from './AutoBetPanel';
 
 interface MarblePos {
   id: string;
@@ -46,12 +47,12 @@ export function MarbleRaceGame({ engine, onBack }: MarbleRaceGameProps) {
   const odds = MARBLE_ODDS[mode];
   const payoutIfWon = Number((betAmount * odds).toFixed(4));
 
-  const startRace = async () => {
-    if (racing) return;
+  const startRace = async (isTurbo = false): Promise<AutoRoundOutcome> => {
+    if (racing) return { ok: false };
     setError('');
     if (betAmount <= 0 || betAmount > engine.balance) {
       setError('Invalid bet amount');
-      return;
+      return { ok: false };
     }
 
     setRacing(true);
@@ -65,7 +66,7 @@ export function MarbleRaceGame({ engine, onBack }: MarbleRaceGameProps) {
     const finalRanking = order.map((o) => o.id);
 
     const startTime = performance.now();
-    const duration = 2600;
+    const duration = isTurbo ? 300 : 2600;
 
     await new Promise<void>((resolve) => {
       const tick = (now: number) => {
@@ -113,14 +114,26 @@ export function MarbleRaceGame({ engine, onBack }: MarbleRaceGameProps) {
 
     if (!res.ok) {
       setError(res.error || 'Bet rejected');
-      return;
+      return { ok: false };
     }
 
+    const delta = payout - betAmount;
     setRanking(finalRanking);
     if (won) setWins((w) => w + 1);
     else setLosses((l) => l + 1);
-    setNet((n) => n + (payout - betAmount));
+    setNet((n) => n + delta);
+    return { ok: true, won, profitDelta: delta };
   };
+
+  const auto = useAutoBet({
+    baseBet: betAmount,
+    balance: engine.balance,
+    onChangeBet: setBetAmount,
+    sessionProfit: net,
+    runRound: (isTurbo) => startRace(isTurbo),
+    delayMs: { normal: 460, turbo: 120 },
+    onError: setError,
+  });
 
   // Compute marble SVG coordinates along zigzag ramp track
   const marbleCoord = (m: MarblePos) => {
@@ -144,7 +157,11 @@ export function MarbleRaceGame({ engine, onBack }: MarbleRaceGameProps) {
       engine={engine}
       betAmount={betAmount}
       onChangeBet={setBetAmount}
-      showModeTabs={false}
+      mode={auto.mode}
+      onModeChange={auto.setMode}
+      turbo={auto.turbo}
+      onToggleTurbo={auto.toggleTurbo}
+      autoPanel={auto.panel}
       sessionWins={wins}
       sessionLosses={losses}
       sessionProfit={net}
@@ -221,7 +238,11 @@ export function MarbleRaceGame({ engine, onBack }: MarbleRaceGameProps) {
       }
       controls={
         <>
-          <PrimaryBetButton label={racing ? 'Racing...' : 'Start Race'} disabled={racing} onClick={() => void startRace()} />
+          <PrimaryBetButton
+            label={auto.autoRunning ? 'Stop Auto' : auto.mode === 'auto' ? 'Start Auto' : racing ? 'Racing...' : 'Start Race'}
+            disabled={auto.mode === 'manual' && racing}
+            onClick={() => (auto.mode === 'auto' ? auto.toggleAuto() : void startRace(auto.turbo))}
+          />
           {error && <p className="text-xs text-rose-400 font-medium">{error}</p>}
           <label className="space-y-1">
             <span className="text-xs text-slate-400 font-medium">Marble</span>

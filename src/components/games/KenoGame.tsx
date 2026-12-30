@@ -6,6 +6,7 @@ import {
   type RiskLevel,
 } from '../../utils/gameMath';
 import { GameShell, PrimaryBetButton } from './GameShell';
+import { useAutoBet, type AutoRoundOutcome } from './AutoBetPanel';
 
 interface KenoGameProps {
   engine: GameEngineContext;
@@ -24,7 +25,10 @@ export function KenoGame({ engine, onBack }: KenoGameProps) {
   const [net, setNet] = useState(0);
   const [error, setError] = useState('');
 
-  const payoutTable = useMemo(() => getKenoPayoutTable(selected.length || 1, risk), [selected.length, risk]);
+  const payoutTable = useMemo(
+    () => getKenoPayoutTable(selected.length || 1, risk, boardSize),
+    [selected.length, risk, boardSize],
+  );
   const hits = useMemo(() => selected.filter((n) => drawn.includes(n)).length, [selected, drawn]);
 
   const toggleNumber = (n: number) => {
@@ -36,8 +40,7 @@ export function KenoGame({ engine, onBack }: KenoGameProps) {
     });
   };
 
-  const autoPick = () => {
-    if (drawing) return;
+  const autoPickList = () => {
     const pool = Array.from({ length: boardSize }, (_, i) => i + 1);
     const count = 9;
     const picks: number[] = [];
@@ -46,20 +49,31 @@ export function KenoGame({ engine, onBack }: KenoGameProps) {
       picks.push(pool[idx]);
       pool.splice(idx, 1);
     }
-    setSelected(picks.sort((a, b) => a - b));
+    return picks.sort((a, b) => a - b);
+  };
+
+  const autoPick = () => {
+    if (drawing) return;
+    setSelected(autoPickList());
     setDrawn([]);
   };
 
-  const play = async () => {
-    if (drawing) return;
+  const play = async (isTurbo = false, isAuto = false): Promise<AutoRoundOutcome> => {
+    if (drawing) return { ok: false };
     setError('');
-    if (selected.length === 0) {
-      setError('Pick at least 1 number');
-      return;
+    let activePicks = selected;
+    if (activePicks.length === 0) {
+      if (isAuto) {
+        activePicks = autoPickList();
+        setSelected(activePicks);
+      } else {
+        setError('Pick at least 1 number');
+        return { ok: false };
+      }
     }
     if (betAmount <= 0 || betAmount > engine.balance) {
       setError('Invalid bet amount');
-      return;
+      return { ok: false };
     }
 
     setDrawing(true);
@@ -67,18 +81,23 @@ export function KenoGame({ engine, onBack }: KenoGameProps) {
     const { floats, hmacHex, nonce } = await engine.fairness.rollFloats(10, 'keno');
     const result = drawKenoNumbers(floats, boardSize, 10);
 
-    for (let i = 0; i < result.length; i += 1) {
-      setDrawn(result.slice(0, i + 1));
-      await new Promise((r) => setTimeout(r, 45));
+    if (isTurbo) {
+      setDrawn(result);
+    } else {
+      for (let i = 0; i < result.length; i += 1) {
+        setDrawn(result.slice(0, i + 1));
+        await new Promise((r) => setTimeout(r, 45));
+      }
     }
 
-    const hitCount = selected.filter((n) => result.includes(n)).length;
-    const mult = payoutTable[hitCount] ?? 0;
+    const activeTable = getKenoPayoutTable(activePicks.length, risk, boardSize);
+    const hitCount = activePicks.filter((n) => result.includes(n)).length;
+    const mult = activeTable[hitCount] ?? 0;
     const payout = Number((betAmount * mult).toFixed(6));
 
     const res = await engine.settleAndLog({
       gameId: 'keno',
-      label: `Keno ${hitCount}/${selected.length} hits (${mult}×)`,
+      label: `Keno ${hitCount}/${activePicks.length} hits (${mult}×)`,
       wagerAmount: betAmount,
       payoutAmount: payout,
       multiplier: mult,
@@ -90,13 +109,25 @@ export function KenoGame({ engine, onBack }: KenoGameProps) {
 
     if (!res.ok) {
       setError(res.error || 'Bet rejected');
-      return;
+      return { ok: false };
     }
 
+    const delta = payout - betAmount;
     if (mult > 0) setWins((w) => w + 1);
     else setLosses((l) => l + 1);
-    setNet((n) => n + (payout - betAmount));
+    setNet((n) => n + delta);
+    return { ok: true, won: mult >= 1, profitDelta: delta };
   };
+
+  const auto = useAutoBet({
+    baseBet: betAmount,
+    balance: engine.balance,
+    onChangeBet: setBetAmount,
+    sessionProfit: net,
+    runRound: (isTurbo) => play(isTurbo, true),
+    delayMs: { normal: 460, turbo: 110 },
+    onError: setError,
+  });
 
   return (
     <GameShell
@@ -105,7 +136,11 @@ export function KenoGame({ engine, onBack }: KenoGameProps) {
       engine={engine}
       betAmount={betAmount}
       onChangeBet={setBetAmount}
-      showModeTabs={false}
+      mode={auto.mode}
+      onModeChange={auto.setMode}
+      turbo={auto.turbo}
+      onToggleTurbo={auto.toggleTurbo}
+      autoPanel={auto.panel}
       sessionWins={wins}
       sessionLosses={losses}
       sessionProfit={net}
@@ -162,7 +197,11 @@ export function KenoGame({ engine, onBack }: KenoGameProps) {
       }
       controls={
         <>
-          <PrimaryBetButton label={drawing ? 'Drawing...' : 'Bet'} disabled={drawing} onClick={() => void play()} />
+          <PrimaryBetButton
+            label={auto.autoRunning ? 'Stop Auto' : auto.mode === 'auto' ? 'Start Auto' : drawing ? 'Drawing...' : 'Bet'}
+            disabled={auto.mode === 'manual' && drawing}
+            onClick={() => (auto.mode === 'auto' ? auto.toggleAuto() : void play(auto.turbo, false))}
+          />
           {error && <p className="text-xs text-rose-400 font-medium">{error}</p>}
           <div className="grid grid-cols-2 gap-2">
             <button

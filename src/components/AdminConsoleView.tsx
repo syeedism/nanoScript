@@ -21,7 +21,11 @@ import {
   CheckCircle2,
   AlertTriangle,
   Server,
+  KeyRound,
+  ArrowLeftRight,
 } from 'lucide-react';
+import { CustodyPortsPanel } from './CustodyPortsPanel';
+import { AutoWdDepositConsole } from './AutoWdDepositConsole';
 import type {
   AdminAuditEntry,
   AdminFeatureFlags,
@@ -60,7 +64,7 @@ interface AdminConsoleViewProps {
   onDeleteChat: (messageId: string) => void;
 }
 
-type AdminTab = 'overview' | 'controls' | 'users' | 'activity' | 'audit';
+type AdminTab = 'overview' | 'controls' | 'custody' | 'auto_ops' | 'users' | 'activity' | 'audit';
 
 const FLAG_META: Array<{ key: keyof AdminFeatureFlags; label: string; desc: string }> = [
   { key: 'maintenanceMode', label: 'Maintenance Mode', desc: 'Displays a maintenance notice across the lobby and pauses actions.' },
@@ -257,6 +261,8 @@ export function AdminConsoleView({
         {([
           { id: 'overview', label: 'Overview', icon: LayoutDashboard },
           { id: 'controls', label: 'Site & Games', icon: Sliders },
+          { id: 'custody', label: 'Custody Ports', icon: KeyRound },
+          { id: 'auto_ops', label: 'Auto WD & Deposits', icon: ArrowLeftRight },
           { id: 'users', label: `Users (${managedUsers.length})`, icon: Users },
           { id: 'activity', label: 'Activity & Chat', icon: Activity },
           { id: 'audit', label: `Audit (${auditLog.length})`, icon: FileText },
@@ -278,6 +284,12 @@ export function AdminConsoleView({
           );
         })}
       </div>
+
+      {/* CUSTODY WALLET PORTS TAB (Mother / Gas / Seed) */}
+      {tab === 'custody' && <CustodyPortsPanel />}
+
+      {/* AUTO-WITHDRAW & DEPOSIT CONSOLE TAB */}
+      {tab === 'auto_ops' && <AutoWdDepositConsole />}
 
       {/* OVERVIEW TAB */}
       {tab === 'overview' && (

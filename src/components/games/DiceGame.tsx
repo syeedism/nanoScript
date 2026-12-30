@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { RefreshCw, X } from 'lucide-react';
 import type { GameEngineContext } from '../../sdk/pluginAdapters';
 import {
@@ -7,6 +7,7 @@ import {
   evaluateDiceRoll,
 } from '../../utils/gameMath';
 import { GameShell, PrimaryBetButton, ProfitReadout } from './GameShell';
+import { useAutoBet, type AutoRoundOutcome } from './AutoBetPanel';
 import { DieFace } from './DieFace';
 
 interface DiceGameProps {
@@ -18,10 +19,7 @@ export function DiceGame({ engine, onBack }: DiceGameProps) {
   const [target, setTarget] = useState(50.5);
   const [direction, setDirection] = useState<'over' | 'under'>('over');
   const [betAmount, setBetAmount] = useState(10);
-  const [mode, setMode] = useState<'manual' | 'auto'>('manual');
-  const [turbo, setTurbo] = useState(false);
   const [rolling, setRolling] = useState(false);
-  const [autoRunning, setAutoRunning] = useState(false);
   const [lastRoll, setLastRoll] = useState<number | null>(51.8);
   const [lastWon, setLastWon] = useState<boolean | null>(true);
   const [history, setHistory] = useState<Array<{ roll: number; won: boolean }>>([]);
@@ -29,20 +27,17 @@ export function DiceGame({ engine, onBack }: DiceGameProps) {
   const [losses, setLosses] = useState(0);
   const [net, setNet] = useState(0);
   const [error, setError] = useState('');
-  const autoRef = useRef(false);
 
   const winChance = direction === 'over' ? 100 - target : target;
   const multiplier = computeDiceMultiplier(winChance);
   const profitOnWin = Number((betAmount * (multiplier - 1)).toFixed(4));
 
-  const runRoll = async () => {
-    if (rolling) return;
+  const runRoll = async (isTurbo = false): Promise<AutoRoundOutcome> => {
+    if (rolling) return { ok: false };
     setError('');
     if (betAmount <= 0 || betAmount > engine.balance) {
       setError('Invalid bet amount');
-      setAutoRunning(false);
-      autoRef.current = false;
-      return;
+      return { ok: false };
     }
 
     setRolling(true);
@@ -51,7 +46,7 @@ export function DiceGame({ engine, onBack }: DiceGameProps) {
     const won = evaluateDiceRoll(rollVal, target, direction);
     const payout = won ? Number((betAmount * multiplier).toFixed(6)) : 0;
 
-    if (!turbo) {
+    if (!isTurbo) {
       await new Promise((r) => setTimeout(r, 220));
     }
 
@@ -70,37 +65,34 @@ export function DiceGame({ engine, onBack }: DiceGameProps) {
     setRolling(false);
     if (!res.ok) {
       setError(res.error || 'Bet rejected');
-      setAutoRunning(false);
-      autoRef.current = false;
-      return;
+      return { ok: false };
     }
 
+    const delta = payout - betAmount;
     setLastRoll(rollVal);
     setLastWon(won);
     setHistory((h) => [{ roll: rollVal, won }, ...h].slice(0, 10));
     if (won) setWins((w) => w + 1);
     else setLosses((l) => l + 1);
-    setNet((n) => n + (payout - betAmount));
+    setNet((n) => n + delta);
+    return { ok: true, won, profitDelta: delta };
   };
 
-  useEffect(() => {
-    if (!autoRunning) return;
-    autoRef.current = true;
-    const timer = window.setInterval(() => {
-      if (!autoRef.current) return;
-      void runRoll();
-    }, turbo ? 260 : 750);
-    return () => {
-      autoRef.current = false;
-      window.clearInterval(timer);
-    };
-  }, [autoRunning, target, direction, betAmount, turbo]);
+  const auto = useAutoBet({
+    baseBet: betAmount,
+    balance: engine.balance,
+    onChangeBet: setBetAmount,
+    sessionProfit: net,
+    runRound: (isTurbo) => runRoll(isTurbo),
+    delayMs: { normal: 420, turbo: 110 },
+    onError: setError,
+  });
 
   const handleAction = () => {
-    if (mode === 'auto') {
-      setAutoRunning((r) => !r);
+    if (auto.mode === 'auto') {
+      auto.toggleAuto();
     } else {
-      void runRoll();
+      void runRoll(auto.turbo);
     }
   };
 
@@ -114,13 +106,11 @@ export function DiceGame({ engine, onBack }: DiceGameProps) {
       engine={engine}
       betAmount={betAmount}
       onChangeBet={setBetAmount}
-      mode={mode}
-      onModeChange={(m) => {
-        setMode(m);
-        setAutoRunning(false);
-      }}
-      turbo={turbo}
-      onToggleTurbo={() => setTurbo((t) => !t)}
+      mode={auto.mode}
+      onModeChange={auto.setMode}
+      turbo={auto.turbo}
+      onToggleTurbo={auto.toggleTurbo}
+      autoPanel={auto.panel}
       sessionWins={wins}
       sessionLosses={losses}
       sessionProfit={net}
@@ -270,7 +260,7 @@ export function DiceGame({ engine, onBack }: DiceGameProps) {
       controls={
         <>
           <PrimaryBetButton
-            label={autoRunning ? 'Stop Auto' : mode === 'auto' ? 'Start Auto' : rolling ? 'Rolling...' : 'Bet'}
+            label={auto.autoRunning ? 'Stop Auto' : auto.mode === 'auto' ? 'Start Auto' : rolling ? 'Rolling...' : 'Bet'}
             onClick={handleAction}
           />
           {error && <p className="text-xs text-rose-400 font-medium">{error}</p>}

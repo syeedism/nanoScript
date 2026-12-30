@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { Plus, RefreshCw, Trash2 } from 'lucide-react';
 import type { GameEngineContext } from '../../sdk/pluginAdapters';
-import { evaluateDiceRoll } from '../../utils/gameMath';
+import { evaluateDiceRoll, TARGET_RTP } from '../../utils/gameMath';
 import { GameShell, PrimaryBetButton, ProfitReadout } from './GameShell';
+import { useAutoBet, type AutoRoundOutcome } from './AutoBetPanel';
 
 interface LineConfig {
   id: string;
@@ -33,7 +34,7 @@ export function LinesGame({ engine, onBack }: LinesGameProps) {
     const p = (l.direction === 'over' ? 100 - l.target : l.target) / 100;
     return acc * Math.max(0.01, p);
   }, 1);
-  const totalMult = Number((0.99 / Math.max(0.0001, combinedProb)).toFixed(2));
+  const totalMult = Number((TARGET_RTP / Math.max(0.0001, combinedProb)).toFixed(2));
   const profitOnWin = Number((betAmount * Math.max(0, totalMult - 1)).toFixed(4));
 
   const addLine = () => {
@@ -44,11 +45,11 @@ export function LinesGame({ engine, onBack }: LinesGameProps) {
     ]);
   };
 
-  const runBet = async () => {
+  const runBet = async (isTurbo = false): Promise<AutoRoundOutcome> => {
     setError('');
     if (betAmount <= 0 || betAmount > engine.balance) {
       setError('Invalid bet amount');
-      return;
+      return { ok: false };
     }
 
     const { floats, hmacHex, nonce } = await engine.fairness.rollFloats(lines.length, 'lines');
@@ -58,6 +59,10 @@ export function LinesGame({ engine, onBack }: LinesGameProps) {
     }));
     const allWon = updated.every((l) => evaluateDiceRoll(l.lastRoll ?? 0, l.target, l.direction));
     const payout = allWon ? Number((betAmount * totalMult).toFixed(6)) : 0;
+
+    if (!isTurbo) {
+      await new Promise((r) => setTimeout(r, 180));
+    }
 
     const res = await engine.settleAndLog({
       gameId: 'lines',
@@ -72,15 +77,27 @@ export function LinesGame({ engine, onBack }: LinesGameProps) {
 
     if (!res.ok) {
       setError(res.error || 'Bet rejected');
-      return;
+      return { ok: false };
     }
 
+    const delta = payout - betAmount;
     setLines(updated);
     setLastMult(allWon ? totalMult : 0);
     if (allWon) setWins((w) => w + 1);
     else setLosses((l) => l + 1);
-    setNet((n) => n + (payout - betAmount));
+    setNet((n) => n + delta);
+    return { ok: true, won: allWon, profitDelta: delta };
   };
+
+  const auto = useAutoBet({
+    baseBet: betAmount,
+    balance: engine.balance,
+    onChangeBet: setBetAmount,
+    sessionProfit: net,
+    runRound: (isTurbo) => runBet(isTurbo),
+    delayMs: { normal: 440, turbo: 110 },
+    onError: setError,
+  });
 
   return (
     <GameShell
@@ -89,7 +106,11 @@ export function LinesGame({ engine, onBack }: LinesGameProps) {
       engine={engine}
       betAmount={betAmount}
       onChangeBet={setBetAmount}
-      showModeTabs={false}
+      mode={auto.mode}
+      onModeChange={auto.setMode}
+      turbo={auto.turbo}
+      onToggleTurbo={auto.toggleTurbo}
+      autoPanel={auto.panel}
       sessionWins={wins}
       sessionLosses={losses}
       sessionProfit={net}
@@ -210,7 +231,10 @@ export function LinesGame({ engine, onBack }: LinesGameProps) {
       }
       controls={
         <>
-          <PrimaryBetButton label={`Bet (${totalMult.toFixed(2)}×)`} onClick={() => void runBet()} />
+          <PrimaryBetButton
+            label={auto.autoRunning ? 'Stop Auto' : auto.mode === 'auto' ? 'Start Auto' : `Bet (${totalMult.toFixed(2)}×)`}
+            onClick={() => (auto.mode === 'auto' ? auto.toggleAuto() : void runBet(auto.turbo))}
+          />
           {error && <p className="text-xs text-rose-400 font-medium">{error}</p>}
           <ProfitReadout label="Profit on Win" value={profitOnWin} currency={engine.currency} />
         </>

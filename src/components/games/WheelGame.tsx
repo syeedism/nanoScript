@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import type { GameEngineContext } from '../../sdk/pluginAdapters';
 import { getWheelSegments, type RiskLevel } from '../../utils/gameMath';
 import { GameShell, PrimaryBetButton } from './GameShell';
+import { useAutoBet, type AutoRoundOutcome } from './AutoBetPanel';
 
 interface WheelGameProps {
   engine: GameEngineContext;
@@ -33,12 +34,12 @@ export function WheelGame({ engine, onBack }: WheelGameProps) {
       .join(', ')})`;
   }, [segments]);
 
-  const spin = async () => {
-    if (spinning) return;
+  const spin = async (isTurbo = false): Promise<AutoRoundOutcome> => {
+    if (spinning) return { ok: false };
     setError('');
     if (betAmount <= 0 || betAmount > engine.balance) {
       setError('Invalid bet amount');
-      return;
+      return { ok: false };
     }
 
     setSpinning(true);
@@ -46,10 +47,11 @@ export function WheelGame({ engine, onBack }: WheelGameProps) {
     const winIdx = Math.floor(float * segments.length) % segments.length;
     const step = 360 / segments.length;
     const targetAngle = 360 - (winIdx * step + step / 2);
-    const nextRot = rotation + 360 * 5 + ((targetAngle - (rotation % 360)) + 360) % 360;
+    const extraTurns = isTurbo ? 360 : 360 * 5;
+    const nextRot = rotation + extraTurns + ((targetAngle - (rotation % 360)) + 360) % 360;
     setRotation(nextRot);
 
-    await new Promise((r) => setTimeout(r, 1750));
+    await new Promise((r) => setTimeout(r, isTurbo ? 260 : 1750));
     const landed = segments[winIdx];
     const payout = Number((betAmount * landed.multiplier).toFixed(6));
 
@@ -67,14 +69,26 @@ export function WheelGame({ engine, onBack }: WheelGameProps) {
 
     if (!res.ok) {
       setError(res.error || 'Bet rejected');
-      return;
+      return { ok: false };
     }
 
+    const delta = payout - betAmount;
     setLastMult(landed.multiplier);
     if (landed.multiplier > 0) setWins((w) => w + 1);
     else setLosses((l) => l + 1);
-    setNet((n) => n + (payout - betAmount));
+    setNet((n) => n + delta);
+    return { ok: true, won: landed.multiplier >= 1, profitDelta: delta };
   };
+
+  const auto = useAutoBet({
+    baseBet: betAmount,
+    balance: engine.balance,
+    onChangeBet: setBetAmount,
+    sessionProfit: net,
+    runRound: (isTurbo) => spin(isTurbo),
+    delayMs: { normal: 420, turbo: 120 },
+    onError: setError,
+  });
 
   return (
     <GameShell
@@ -83,7 +97,11 @@ export function WheelGame({ engine, onBack }: WheelGameProps) {
       engine={engine}
       betAmount={betAmount}
       onChangeBet={setBetAmount}
-      showModeTabs={false}
+      mode={auto.mode}
+      onModeChange={auto.setMode}
+      turbo={auto.turbo}
+      onToggleTurbo={auto.toggleTurbo}
+      autoPanel={auto.panel}
       sessionWins={wins}
       sessionLosses={losses}
       sessionProfit={net}
@@ -100,7 +118,9 @@ export function WheelGame({ engine, onBack }: WheelGameProps) {
               style={{
                 background: conicGradient,
                 transform: `rotate(${rotation}deg)`,
-                transition: spinning ? 'transform 1.7s cubic-bezier(0.16, 1, 0.3, 1)' : 'none',
+                transition: spinning
+                  ? `transform ${auto.turbo ? '0.22s' : '1.7s'} cubic-bezier(0.16, 1, 0.3, 1)`
+                  : 'none',
               }}
             >
               <div className="absolute inset-[14px] rounded-full bg-[#19212e] border border-white/10 shadow-inner flex items-center justify-center" />
@@ -134,7 +154,11 @@ export function WheelGame({ engine, onBack }: WheelGameProps) {
       }
       controls={
         <>
-          <PrimaryBetButton label={spinning ? 'Spinning...' : 'Bet'} disabled={spinning} onClick={() => void spin()} />
+          <PrimaryBetButton
+            label={auto.autoRunning ? 'Stop Auto' : auto.mode === 'auto' ? 'Start Auto' : spinning ? 'Spinning...' : 'Bet'}
+            disabled={auto.mode === 'manual' && spinning}
+            onClick={() => (auto.mode === 'auto' ? auto.toggleAuto() : void spin(auto.turbo))}
+          />
           {error && <p className="text-xs text-rose-400 font-medium">{error}</p>}
           <div className="grid grid-cols-2 gap-2.5">
             <label className="space-y-1">

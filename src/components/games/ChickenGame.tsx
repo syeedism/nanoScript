@@ -2,9 +2,11 @@ import { useMemo, useState } from 'react';
 import type { GameEngineContext } from '../../sdk/pluginAdapters';
 import {
   getChickenMultipliers,
+  getChickenSurvivalProb,
   type DifficultyLevel,
 } from '../../utils/gameMath';
 import { GameShell, PrimaryBetButton, ProfitReadout } from './GameShell';
+import { useAutoBet, type AutoRoundOutcome } from './AutoBetPanel';
 
 interface ChickenGameProps {
   engine: GameEngineContext;
@@ -14,6 +16,7 @@ interface ChickenGameProps {
 export function ChickenGame({ engine, onBack }: ChickenGameProps) {
   const [betAmount, setBetAmount] = useState(10);
   const [difficulty, setDifficulty] = useState<DifficultyLevel>('easy');
+  const [autoSteps, setAutoSteps] = useState(2);
   const [active, setActive] = useState(false);
   const [lane, setLane] = useState(0); // 0 = sidewalk, 1..N = road lanes
   const [hitLane, setHitLane] = useState<number | null>(null);
@@ -25,10 +28,10 @@ export function ChickenGame({ engine, onBack }: ChickenGameProps) {
   const [error, setError] = useState('');
 
   const mults = useMemo(() => getChickenMultipliers(difficulty, 12), [difficulty]);
-  const survProb = difficulty === 'easy' ? 0.94 : difficulty === 'medium' ? 0.87 : difficulty === 'hard' ? 0.78 : 0.66;
+  const survProb = getChickenSurvivalProb(difficulty);
   const currentMult = lane > 0 ? mults[lane - 1] ?? mults[mults.length - 1] : 1;
 
-  const jump = async () => {
+  const jump = async (isTurbo = false) => {
     if (hopping) return;
     setError('');
     if (!active) {
@@ -50,7 +53,7 @@ export function ChickenGame({ engine, onBack }: ChickenGameProps) {
     const { float, hmacHex, nonce } = await engine.fairness.rollFloat(`chicken-${lane}`);
     setRoundMeta({ float, hmac: hmacHex, nonce });
     const nextLane = lane + 1;
-    await new Promise((r) => setTimeout(r, 220));
+    await new Promise((r) => setTimeout(r, isTurbo ? 40 : 220));
     setHopping(false);
 
     if (float < survProb) {
@@ -82,6 +85,61 @@ export function ChickenGame({ engine, onBack }: ChickenGameProps) {
     setNet((n) => n + (payout - betAmount));
   };
 
+  const runAutoRound = async (isTurbo: boolean): Promise<AutoRoundOutcome> => {
+    setError('');
+    if (betAmount <= 0 || betAmount > engine.balance) {
+      setError('Invalid bet amount');
+      return { ok: false };
+    }
+    const deb = engine.debitForActiveRound(betAmount, 'chicken', `Chicken auto (${difficulty})`);
+    if (!deb.ok) {
+      setError(deb.error || 'Insufficient balance');
+      return { ok: false };
+    }
+    setHitLane(null);
+    setLane(0);
+    const targetLanes = Math.max(1, Math.min(mults.length, autoSteps));
+    let curLane = 0;
+    let lastMeta = { float: 0, hmac: '', nonce: 0 };
+
+    for (let i = 0; i < targetLanes; i += 1) {
+      setHopping(true);
+      const { float, hmacHex, nonce } = await engine.fairness.rollFloat(`chicken-${i}`);
+      lastMeta = { float, hmac: hmacHex, nonce };
+      setRoundMeta(lastMeta);
+      await new Promise((r) => setTimeout(r, isTurbo ? 40 : 190));
+      setHopping(false);
+      const nextLane = curLane + 1;
+      if (float >= survProb) {
+        setHitLane(nextLane);
+        await engine.creditForActiveRound(0, betAmount, 'chicken', `Chicken auto HIT on lane ${nextLane}`, 0, float, hmacHex, nonce);
+        setLosses((l) => l + 1);
+        setNet((n) => n - betAmount);
+        return { ok: true, won: false, profitDelta: -betAmount };
+      }
+      curLane = nextLane;
+      setLane(curLane);
+    }
+
+    const finalMult = mults[curLane - 1] ?? mults[mults.length - 1];
+    const payout = Number((betAmount * finalMult).toFixed(6));
+    await engine.creditForActiveRound(payout, betAmount, 'chicken', `Chicken auto cashout ${finalMult}×`, finalMult, lastMeta.float, lastMeta.hmac, lastMeta.nonce);
+    const delta = payout - betAmount;
+    setWins((w) => w + 1);
+    setNet((n) => n + delta);
+    return { ok: true, won: true, profitDelta: delta };
+  };
+
+  const auto = useAutoBet({
+    baseBet: betAmount,
+    balance: engine.balance,
+    onChangeBet: setBetAmount,
+    sessionProfit: net,
+    runRound: (isTurbo) => runAutoRound(isTurbo),
+    delayMs: { normal: 460, turbo: 120 },
+    onError: setError,
+  });
+
   const visibleStart = Math.max(0, lane - 2);
   const visibleLanes = mults.slice(visibleStart, visibleStart + 4);
 
@@ -92,7 +150,11 @@ export function ChickenGame({ engine, onBack }: ChickenGameProps) {
       engine={engine}
       betAmount={betAmount}
       onChangeBet={(v) => !active && setBetAmount(v)}
-      showModeTabs={false}
+      mode={auto.mode}
+      onModeChange={(m) => { if (!active) auto.setMode(m); }}
+      turbo={auto.turbo}
+      onToggleTurbo={auto.toggleTurbo}
+      autoPanel={auto.panel}
       sessionWins={wins}
       sessionLosses={losses}
       sessionProfit={net}
@@ -169,29 +231,52 @@ export function ChickenGame({ engine, onBack }: ChickenGameProps) {
       }
       controls={
         <>
-          {active && lane > 0 && (
+          {auto.mode === 'manual' && active && lane > 0 && (
             <PrimaryBetButton label={`Cashout ${currentMult.toFixed(2)}×`} onClick={() => void cashout()} />
           )}
           <PrimaryBetButton
-            variant={active && lane > 0 ? 'slate' : 'green'}
-            label={active ? 'Jump' : 'Start / Jump'}
-            onClick={() => void jump()}
+            variant={auto.mode === 'manual' && active && lane > 0 ? 'slate' : 'green'}
+            label={
+              auto.mode === 'auto'
+                ? (auto.autoRunning ? 'Stop Auto' : 'Start Auto')
+                : active
+                  ? 'Jump'
+                  : 'Start / Jump'
+            }
+            onClick={() => (auto.mode === 'auto' ? auto.toggleAuto() : void jump(auto.turbo))}
           />
           {error && <p className="text-xs text-rose-400 font-medium">{error}</p>}
-          <label className="space-y-1">
-            <span className="text-xs text-slate-400 font-medium">Difficulty</span>
-            <select
-              disabled={active}
-              value={difficulty}
-              onChange={(e) => setDifficulty(e.target.value as DifficultyLevel)}
-              className="w-full rounded-xl border border-white/10 bg-[#121822] px-3 py-2.5 text-sm font-semibold text-white"
-            >
-              <option value="easy">Easy</option>
-              <option value="medium">Medium</option>
-              <option value="hard">Hard</option>
-              <option value="expert">Expert</option>
-            </select>
-          </label>
+          <div className={`grid gap-2.5 ${auto.mode === 'auto' ? 'grid-cols-2' : 'grid-cols-1'}`}>
+            <label className="space-y-1">
+              <span className="text-xs text-slate-400 font-medium">Difficulty</span>
+              <select
+                disabled={active || auto.autoRunning}
+                value={difficulty}
+                onChange={(e) => setDifficulty(e.target.value as DifficultyLevel)}
+                className="w-full rounded-xl border border-white/10 bg-[#121822] px-3 py-2.5 text-sm font-semibold text-white"
+              >
+                <option value="easy">Easy</option>
+                <option value="medium">Medium</option>
+                <option value="hard">Hard</option>
+                <option value="expert">Expert</option>
+              </select>
+            </label>
+            {auto.mode === 'auto' && (
+              <label className="space-y-1">
+                <span className="text-xs text-slate-400 font-medium">Target Lanes</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={mults.length}
+                  disabled={auto.autoRunning}
+                  value={autoSteps}
+                  onChange={(e) => setAutoSteps(Math.max(1, Math.min(mults.length, Number(e.target.value) || 1)))}
+                  aria-label="Auto lanes before cashout"
+                  className="w-full rounded-xl border border-white/10 bg-[#121822] px-3 py-2.5 font-mono text-sm font-bold text-[#2fe382] tabular-nums"
+                />
+              </label>
+            )}
+          </div>
           <ProfitReadout
             label={`Total Profit (${currentMult.toFixed(2)}×)`}
             value={active ? Number((betAmount * currentMult).toFixed(4)) : 0}

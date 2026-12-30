@@ -6,6 +6,7 @@ import {
   type RiskLevel,
 } from '../../utils/gameMath';
 import { GameShell, PrimaryBetButton } from './GameShell';
+import { useAutoBet, type AutoRoundOutcome } from './AutoBetPanel';
 
 interface PlinkoBall {
   id: number;
@@ -34,6 +35,7 @@ export function PlinkoGame({ engine, onBack }: PlinkoGameProps) {
   const ballsRef = useRef<PlinkoBall[]>([]);
   const ballIdRef = useRef(1);
   const rafRef = useRef<number | null>(null);
+  const turboRef = useRef(false);
 
   const multipliers = useMemo(() => getPlinkoMultipliers(rows, risk), [rows, risk]);
 
@@ -43,8 +45,9 @@ export function PlinkoGame({ engine, onBack }: PlinkoGameProps) {
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
       if (ballsRef.current.length > 0) {
+        const speed = turboRef.current ? 24 : 7.5;
         ballsRef.current = ballsRef.current
-          .map((b) => ({ ...b, progress: b.progress + dt * 7.5 }))
+          .map((b) => ({ ...b, progress: b.progress + dt * speed }))
           .filter((b) => b.progress <= rows + 0.6);
         setRenderTick((t) => (t + 1) % 100000);
       }
@@ -56,11 +59,11 @@ export function PlinkoGame({ engine, onBack }: PlinkoGameProps) {
     };
   }, [rows]);
 
-  const dropBall = async () => {
+  const dropBall = async (): Promise<AutoRoundOutcome> => {
     setError('');
     if (betAmount <= 0 || betAmount > engine.balance) {
       setError('Invalid bet amount');
-      return;
+      return { ok: false };
     }
 
     const { floats, hmacHex, nonce } = await engine.fairness.rollFloats(rows, 'plinko');
@@ -81,7 +84,7 @@ export function PlinkoGame({ engine, onBack }: PlinkoGameProps) {
 
     if (!res.ok) {
       setError(res.error || 'Bet rejected');
-      return;
+      return { ok: false };
     }
 
     ballsRef.current.push({
@@ -91,11 +94,24 @@ export function PlinkoGame({ engine, onBack }: PlinkoGameProps) {
       progress: 0,
       mult,
     });
+    const delta = payout - betAmount;
     setLastBucket(bucketIndex);
     if (mult >= 1) setWins((w) => w + 1);
     else setLosses((l) => l + 1);
-    setNet((n) => n + (payout - betAmount));
+    setNet((n) => n + delta);
+    return { ok: true, won: mult >= 1, profitDelta: delta };
   };
+
+  const auto = useAutoBet({
+    baseBet: betAmount,
+    balance: engine.balance,
+    onChangeBet: setBetAmount,
+    sessionProfit: net,
+    runRound: () => dropBall(),
+    delayMs: { normal: 360, turbo: 110 },
+    onError: setError,
+  });
+  turboRef.current = auto.turbo;
 
   // Board geometry in viewBox 420 x 340
   const boardW = 420;
@@ -136,7 +152,11 @@ export function PlinkoGame({ engine, onBack }: PlinkoGameProps) {
       engine={engine}
       betAmount={betAmount}
       onChangeBet={setBetAmount}
-      showModeTabs={false}
+      mode={auto.mode}
+      onModeChange={auto.setMode}
+      turbo={auto.turbo}
+      onToggleTurbo={auto.toggleTurbo}
+      autoPanel={auto.panel}
       sessionWins={wins}
       sessionLosses={losses}
       sessionProfit={net}
@@ -198,7 +218,10 @@ export function PlinkoGame({ engine, onBack }: PlinkoGameProps) {
       }
       controls={
         <>
-          <PrimaryBetButton label="Bet" onClick={() => void dropBall()} />
+          <PrimaryBetButton
+            label={auto.autoRunning ? 'Stop Auto' : auto.mode === 'auto' ? 'Start Auto' : 'Bet'}
+            onClick={() => (auto.mode === 'auto' ? auto.toggleAuto() : void dropBall())}
+          />
           {error && <p className="text-xs text-rose-400 font-medium">{error}</p>}
           <label className="space-y-1">
             <span className="text-xs text-slate-400 font-medium">Risk</span>

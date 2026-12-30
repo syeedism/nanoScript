@@ -6,6 +6,7 @@ import {
   type DifficultyLevel,
 } from '../../utils/gameMath';
 import { GameShell, PrimaryBetButton, ProfitReadout } from './GameShell';
+import { useAutoBet, type AutoRoundOutcome } from './AutoBetPanel';
 
 interface PumpGameProps {
   engine: GameEngineContext;
@@ -15,6 +16,7 @@ interface PumpGameProps {
 export function PumpGame({ engine, onBack }: PumpGameProps) {
   const [betAmount, setBetAmount] = useState(10);
   const [difficulty, setDifficulty] = useState<DifficultyLevel>('easy');
+  const [autoPumps, setAutoPumps] = useState(2);
   const [active, setActive] = useState(false);
   const [step, setStep] = useState(0);
   const [popped, setPopped] = useState(false);
@@ -69,6 +71,59 @@ export function PumpGame({ engine, onBack }: PumpGameProps) {
     setNet((n) => n + (payout - betAmount));
   };
 
+  const runAutoRound = async (isTurbo: boolean): Promise<AutoRoundOutcome> => {
+    setError('');
+    if (betAmount <= 0 || betAmount > engine.balance) {
+      setError('Invalid bet amount');
+      return { ok: false };
+    }
+    const deb = engine.debitForActiveRound(betAmount, 'pump', `Pump auto (${difficulty})`);
+    if (!deb.ok) {
+      setError(deb.error || 'Insufficient balance');
+      return { ok: false };
+    }
+    setPopped(false);
+    setStep(0);
+    const survival = getPumpSurvivalProb(difficulty);
+    const targetPumps = Math.max(1, Math.min(mults.length, autoPumps));
+    let curStep = 0;
+    let lastMeta = { float: 0, hmac: '', nonce: 0 };
+
+    for (let i = 0; i < targetPumps; i += 1) {
+      if (!isTurbo) await new Promise((r) => setTimeout(r, 180));
+      const { float, hmacHex, nonce } = await engine.fairness.rollFloat(`pump-${i}`);
+      lastMeta = { float, hmac: hmacHex, nonce };
+      setRoundMeta(lastMeta);
+      if (float >= survival) {
+        setPopped(true);
+        await engine.creditForActiveRound(0, betAmount, 'pump', `Pump auto POPPED at ${i + 1}`, 0, float, hmacHex, nonce);
+        setLosses((l) => l + 1);
+        setNet((n) => n - betAmount);
+        return { ok: true, won: false, profitDelta: -betAmount };
+      }
+      curStep += 1;
+      setStep(curStep);
+    }
+
+    const finalMult = mults[curStep - 1] ?? mults[mults.length - 1];
+    const payout = Number((betAmount * finalMult).toFixed(6));
+    await engine.creditForActiveRound(payout, betAmount, 'pump', `Pump auto cashout ${finalMult}×`, finalMult, lastMeta.float, lastMeta.hmac, lastMeta.nonce);
+    const delta = payout - betAmount;
+    setWins((w) => w + 1);
+    setNet((n) => n + delta);
+    return { ok: true, won: true, profitDelta: delta };
+  };
+
+  const auto = useAutoBet({
+    baseBet: betAmount,
+    balance: engine.balance,
+    onChangeBet: setBetAmount,
+    sessionProfit: net,
+    runRound: (isTurbo) => runAutoRound(isTurbo),
+    delayMs: { normal: 460, turbo: 120 },
+    onError: setError,
+  });
+
   const balloonScale = 1 + step * 0.1;
 
   return (
@@ -78,7 +133,11 @@ export function PumpGame({ engine, onBack }: PumpGameProps) {
       engine={engine}
       betAmount={betAmount}
       onChangeBet={(v) => !active && setBetAmount(v)}
-      showModeTabs={false}
+      mode={auto.mode}
+      onModeChange={(m) => { if (!active) auto.setMode(m); }}
+      turbo={auto.turbo}
+      onToggleTurbo={auto.toggleTurbo}
+      autoPanel={auto.panel}
       sessionWins={wins}
       sessionLosses={losses}
       sessionProfit={net}
@@ -143,29 +202,52 @@ export function PumpGame({ engine, onBack }: PumpGameProps) {
       }
       controls={
         <>
-          {active && step > 0 && (
+          {auto.mode === 'manual' && active && step > 0 && (
             <PrimaryBetButton label={`Cashout ${currentMult.toFixed(2)}×`} onClick={() => void cashout()} />
           )}
           <PrimaryBetButton
-            variant={active && step > 0 ? 'slate' : 'green'}
-            label={active ? 'Pump' : 'Start / Pump'}
-            onClick={() => void startAndPump()}
+            variant={auto.mode === 'manual' && active && step > 0 ? 'slate' : 'green'}
+            label={
+              auto.mode === 'auto'
+                ? (auto.autoRunning ? 'Stop Auto' : 'Start Auto')
+                : active
+                  ? 'Pump'
+                  : 'Start / Pump'
+            }
+            onClick={() => (auto.mode === 'auto' ? auto.toggleAuto() : void startAndPump())}
           />
           {error && <p className="text-xs text-rose-400 font-medium">{error}</p>}
-          <label className="space-y-1">
-            <span className="text-xs text-slate-400 font-medium">Difficulty</span>
-            <select
-              disabled={active}
-              value={difficulty}
-              onChange={(e) => setDifficulty(e.target.value as DifficultyLevel)}
-              className="w-full rounded-xl border border-white/10 bg-[#121822] px-3 py-2.5 text-sm font-semibold text-white"
-            >
-              <option value="easy">Easy</option>
-              <option value="medium">Medium</option>
-              <option value="hard">Hard</option>
-              <option value="expert">Expert</option>
-            </select>
-          </label>
+          <div className={`grid gap-2.5 ${auto.mode === 'auto' ? 'grid-cols-2' : 'grid-cols-1'}`}>
+            <label className="space-y-1">
+              <span className="text-xs text-slate-400 font-medium">Difficulty</span>
+              <select
+                disabled={active || auto.autoRunning}
+                value={difficulty}
+                onChange={(e) => setDifficulty(e.target.value as DifficultyLevel)}
+                className="w-full rounded-xl border border-white/10 bg-[#121822] px-3 py-2.5 text-sm font-semibold text-white"
+              >
+                <option value="easy">Easy</option>
+                <option value="medium">Medium</option>
+                <option value="hard">Hard</option>
+                <option value="expert">Expert</option>
+              </select>
+            </label>
+            {auto.mode === 'auto' && (
+              <label className="space-y-1">
+                <span className="text-xs text-slate-400 font-medium">Target Pumps</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={mults.length}
+                  disabled={auto.autoRunning}
+                  value={autoPumps}
+                  onChange={(e) => setAutoPumps(Math.max(1, Math.min(mults.length, Number(e.target.value) || 1)))}
+                  aria-label="Auto pumps before cashout"
+                  className="w-full rounded-xl border border-white/10 bg-[#121822] px-3 py-2.5 font-mono text-sm font-bold text-[#2fe382] tabular-nums"
+                />
+              </label>
+            )}
+          </div>
           <ProfitReadout
             label={`Total Profit (${currentMult.toFixed(2)}×)`}
             value={active ? Number((betAmount * currentMult).toFixed(4)) : 0}
